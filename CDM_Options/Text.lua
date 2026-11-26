@@ -62,8 +62,6 @@ end
 
 local function BuildCooldownText(subPage, page)
     local rc, sc = UI.MakeSubPageScroll(subPage, "CDM_CooldownTextScrollFrame")
-    -- The timer section is wider than the helper's default scroll child width.
-    sc:GetParent():HookScript("OnSizeChanged", function(_, w) sc:SetWidth(w) end)
 
     local SECTION_TOP, SECTION_GAP = 15, 14
     local sections = {}
@@ -111,6 +109,11 @@ local function BuildCooldownText(subPage, page)
             frame:SetHeight(expanded and (30 + contentHeight) or 24)
             UpdateScrollHeight()
         end
+        function frame:SetContentHeight(height)
+            contentHeight = height
+            content:SetHeight(height)
+            UpdateSection()
+        end
         header:SetScript("OnClick", function()
             cooldownTextExpanded[key] = not cooldownTextExpanded[key]
             UI.CloseAllDropdownMenus()
@@ -143,7 +146,7 @@ local function BuildCooldownText(subPage, page)
         return slider
     end
 
-    local timerSection, timer = CollapsibleSection("timer", L["Cooldown Timer"], 550, 193)
+    local timerSection, timer = CollapsibleSection("timer", L["Cooldown"], 260, 221)
     timerSection:SetPoint("TOPLEFT", 0, -SECTION_TOP)
     ColorSwatch(timer, L["Color"], "cooldownColor", 0)
     CompactSlider(timer, L["Row 1 Font Size"], "cooldownFontSize", -35, 8, 32)
@@ -151,31 +154,27 @@ local function BuildCooldownText(subPage, page)
     CompactSlider(timer, L["Show decimals below"],
         "cooldownDecimalThreshold", -145, 0, 10, true)
 
-    local threshold = CreateFrame("Frame", nil, timer)
-    threshold:SetPoint("TOPLEFT", 290, 0)
-    threshold:SetSize(260, 193)
-    local thresholdHeader = UI.CreateSubHeader(threshold, L["Threshold Color"])
-    thresholdHeader:ClearAllPoints()
-    thresholdHeader:SetPoint("TOPLEFT")
-    local thresholdControls = CreateFrame("Frame", nil, threshold)
-    thresholdControls:SetPoint("TOPLEFT", 0, -60)
-    thresholdControls:SetSize(260, 100)
-    local chk = UI.CreateModernCheckbox(threshold, L["Color countdown below threshold"],
+    local thresholdControls = CreateFrame("Frame", nil, timer)
+    thresholdControls:SetPoint("TOPLEFT", 0, -228)
+    thresholdControls:SetSize(260, 80)
+    local function UpdateThresholdControls()
+        local enabled = CDM.db.cooldownColorThresholdEnabled == true
+        thresholdControls:SetShown(enabled)
+        timerSection:SetContentHeight(enabled and 308 or 221)
+    end
+    local chk = UI.CreateModernCheckbox(timer, L["Color below threshold"],
         CDM.db.cooldownColorThresholdEnabled, function(checked)
             CDM.db.cooldownColorThresholdEnabled = checked
-            thresholdControls:SetShown(checked)
+            UpdateThresholdControls()
             API:Refresh("STYLE")
         end)
-    chk:SetPoint("TOPLEFT", 0, -25)
+    chk:SetPoint("TOPLEFT", 0, -193)
     chk:SetWidth(260)
     chk.label:SetWidth(226)
     chk.label:SetJustifyH("LEFT")
     CompactSlider(thresholdControls, L["Threshold (seconds)"],
         "cooldownColorThreshold", 0, 1, 30, true)
-    ColorSwatch(thresholdControls, L["Color"], "cooldownColorThresholdColor", -70)
-    local function UpdateThresholdControls()
-        thresholdControls:SetShown(CDM.db.cooldownColorThresholdEnabled == true)
-    end
+    ColorSwatch(thresholdControls, L["Color"], "cooldownColorThresholdColor", -50)
     subPage:HookScript("OnShow", UpdateThresholdControls)
     UpdateThresholdControls()
 

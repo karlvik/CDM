@@ -157,6 +157,39 @@ local function BuildBorders(subPage, page)
     page.controls.b2 = UI.CreateModernSlider(rc, L["Border Offset Y"], -50, 50, CDM.db.borderOffsetY, function(v) CDM.db.borderOffsetY = v; API:Refresh("STYLE") end)
     page.controls.b2:SetPoint("TOPLEFT", 0, yOff); yOff = yOff - 60
 
+    local swipe = CollapsibleSection("swipe", L["Cooldown Swipe"], 108)
+
+    page.hideGCDSwipeCheckbox = UI.CreateModernCheckbox(
+        swipe,
+        L["Hide GCD Swipe"],
+        CDM.db.hideGCDSwipe,
+        function(checked)
+            CDM.db.hideGCDSwipe = checked
+            API:Refresh("STYLE")
+        end
+    )
+    page.hideGCDSwipeCheckbox:SetPoint("TOPLEFT")
+
+    local swipeColorLabel = swipe:CreateFontString(nil, "OVERLAY", "CDM_Font14")
+    swipeColorLabel:SetText(L["Swipe Color"])
+    swipeColorLabel:SetPoint("TOPLEFT", page.hideGCDSwipeCheckbox, "BOTTOMLEFT", 0, -14)
+
+    local swipeInit = CDM.db.swipeColor or { r = 0, g = 0, b = 0, a = 0.6 }
+    local swipeColorPicker = UI.CreateSimpleColorPicker(swipe, swipeInit, function(r, g, b)
+        CDM.db.swipeColor = { r = r, g = g, b = b, a = CDM.db.swipeColor and CDM.db.swipeColor.a or 0.6 }
+        API:Refresh("STYLE")
+    end)
+    swipeColorPicker:SetPoint("LEFT", swipeColorLabel, "RIGHT", 6, 0)
+
+    local swipeAlphaSlider = UI.CreateModernSlider(swipe, L["Swipe Opacity"], 0, 100,
+        math.floor((swipeInit.a or 0.6) * 100),
+        function(v)
+            local sc = CDM.db.swipeColor or { r = 0, g = 0, b = 0, a = 0.6 }
+            CDM.db.swipeColor = { r = sc.r, g = sc.g, b = sc.b, a = v / 100 }
+            API:Refresh("STYLE")
+        end)
+    swipeAlphaSlider:SetPoint("TOPLEFT", swipeColorLabel, "BOTTOMLEFT", 0, -10)
+
     local pressOverlay = CollapsibleSection("pressOverlay", L["Press Overlay"], 110)
     local keybindings = CollapsibleSection("keybindings", L["Keybindings"], 350)
     ns._CreateAssistPanel(pressOverlay, keybindings, page)
