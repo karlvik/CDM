@@ -855,7 +855,7 @@ local function CreateImportExportTab(page)
 
     local supportedLabel = page:CreateFontString(nil, "ARTWORK", "CDM_Font12")
     supportedLabel:SetPoint("TOPLEFT", importDesc, "BOTTOMLEFT", 0, -4)
-    supportedLabel:SetText(L["Supports CDM, AyijeCDM and SkironCooldownManager (SCM) export strings."])
+    supportedLabel:SetText(L["Supports CDM and AyijeCDM export strings."])
     UI.SetTextMuted(supportedLabel)
 
     local importBtn = UI.CreateTextButton(page)
