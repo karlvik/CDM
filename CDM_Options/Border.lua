@@ -104,6 +104,11 @@ local function BuildBorders(subPage, page)
             section:SetHeight(expanded and (30 + contentHeight) or 24)
             UpdateScrollHeight()
         end
+        function section:SetContentHeight(height)
+            contentHeight = height
+            body:SetHeight(height)
+            UpdateSection()
+        end
         header:SetScript("OnClick", function()
             stylingExpanded[key] = not stylingExpanded[key]
             UI.CloseAllDropdownMenus()
@@ -111,12 +116,48 @@ local function BuildBorders(subPage, page)
         end)
         sections[#sections + 1] = section
         UpdateSection()
-        return body
+        return body, section
     end
 
     local font = CollapsibleSection("font", L["Global Font"], 120)
     FontDropdown(font, 0, page)
     OutlineDropdown(font, -55, page)
+
+    -- Countdown formatting applies to every cooldown icon, including groups.
+    local timer, timerSection = CollapsibleSection("cooldownTimer", L["Cooldown Timer"], 90)
+    page.controls.cooldownDecimalThreshold = UI.CreateModernSliderPrecise(timer, L["Show decimals below"],
+        0, 10, CDM.db.cooldownDecimalThreshold, 0.5, 1, function(v)
+            CDM.db.cooldownDecimalThreshold = v
+            API:Refresh("STYLE")
+        end)
+    page.controls.cooldownDecimalThreshold:SetPoint("TOPLEFT")
+
+    local thresholdControls = CreateFrame("Frame", nil, timer)
+    thresholdControls:SetPoint("TOPLEFT", 0, -96)
+    thresholdControls:SetSize(520, 90)
+    local function UpdateThresholdControls()
+        local enabled = CDM.db.cooldownColorThresholdEnabled == true
+        thresholdControls:SetShown(enabled)
+        timerSection:SetContentHeight(enabled and 186 or 90)
+    end
+    page.controls.cooldownColorThresholdEnabled = UI.CreateModernCheckbox(timer, L["Color below threshold"],
+        CDM.db.cooldownColorThresholdEnabled, function(checked)
+            CDM.db.cooldownColorThresholdEnabled = checked
+            UpdateThresholdControls()
+            API:Refresh("STYLE")
+        end)
+    page.controls.cooldownColorThresholdEnabled:SetPoint("TOPLEFT", 0, -60)
+
+    page.controls.cooldownColorThreshold = UI.CreateModernSliderPrecise(thresholdControls,
+        L["Threshold (seconds)"], 1, 30, CDM.db.cooldownColorThreshold, 0.5, 1, function(v)
+            CDM.db.cooldownColorThreshold = v
+            API:Refresh("STYLE")
+        end)
+    page.controls.cooldownColorThreshold:SetPoint("TOPLEFT")
+    local thresholdColor = UI.CreateColorSwatch(thresholdControls, L["Color"], "cooldownColorThresholdColor", "STYLE")
+    thresholdColor:SetPoint("TOPLEFT", 0, -60)
+    subPage:HookScript("OnShow", UpdateThresholdControls)
+    UpdateThresholdControls()
 
     local rc = CollapsibleSection("border", L["Border Settings"], 290)
     local yOff = 0

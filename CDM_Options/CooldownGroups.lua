@@ -129,8 +129,7 @@ local ICON_SIZE = 30
 local ROW_HEIGHT = Shared.SPELL_ROW_H
 local GROUP_HEADER_H = Shared.GROUP_HEADER_H
 local GROUP_GAP = Shared.GROUP_GAP
-local GRID_ICON_SIZE = 32
-local GRID_MIN_ICON_SIZE = 24
+local GRID_ICON_SIZE = 40
 local GRID_CONTROL_SIZE = 24
 local GRID_ICON_GAP = 2
 local GRID_FRAME_INSET = 6
@@ -163,6 +162,7 @@ local function CreateCooldownGroupsPanel(subPage, page)
     local expandedGroups = {}
     local RefreshAll
     local ShowSpellSettings
+    local ShowBarSettings
     local BuildIconGrid
     local SetCooldownBarView
     local cooldownBarView = "essential"
@@ -367,9 +367,19 @@ local function CreateCooldownGroupsPanel(subPage, page)
 
     local minGridHeight = GRID_ICON_SIZE + GRID_FRAME_INSET * 2
 
-    local iconBarFrame = CreateFrame("Frame", nil, subPage)
+    -- Clicking the strip's padding selects the viewer itself; icon and control
+    -- buttons sit above it and keep their own clicks.
+    local iconBarFrame = CreateFrame("Button", nil, subPage)
     iconBarFrame:SetPoint("TOPLEFT", LEFT_INSET, -16)
     iconBarFrame:SetSize(1, minGridHeight)
+    iconBarFrame:RegisterForClicks("LeftButtonUp")
+    iconBarFrame:SetScript("OnClick", function()
+        selectedGroupIndex = nil
+        selectedSpellID = nil
+        selectedSpellGroupIndex = nil
+        ShowBarSettings()
+        RefreshLeftPanelIfNeeded()
+    end)
 
     local iconViewFrame = CreateFrame("Frame", nil, iconBarFrame)
     iconViewFrame:SetPoint("TOPLEFT")
@@ -388,31 +398,47 @@ local function CreateCooldownGroupsPanel(subPage, page)
     iconBarBackground:SetAllPoints()
     iconBarBackground:SetColorTexture(0.035, 0.035, 0.035, 0.65)
 
+    local iconBarHover = iconBarFrame:CreateTexture(nil, "HIGHLIGHT")
+    iconBarHover:SetAllPoints()
+    iconBarHover:SetColorTexture(1, 0.82, 0, 0.06)
+
     local iconBarBorderTop = iconBarFrame:CreateTexture(nil, "BORDER")
     iconBarBorderTop:SetPoint("TOPLEFT")
     iconBarBorderTop:SetPoint("TOPRIGHT")
     iconBarBorderTop:SetHeight(1)
-    iconBarBorderTop:SetColorTexture(0.35, 0.35, 0.35, 0.7)
     local iconBarBorderBottom = iconBarFrame:CreateTexture(nil, "BORDER")
     iconBarBorderBottom:SetPoint("BOTTOMLEFT")
     iconBarBorderBottom:SetPoint("BOTTOMRIGHT")
     iconBarBorderBottom:SetHeight(1)
-    iconBarBorderBottom:SetColorTexture(0.35, 0.35, 0.35, 0.7)
     local iconBarBorderLeft = iconBarFrame:CreateTexture(nil, "BORDER")
     iconBarBorderLeft:SetPoint("TOPLEFT")
     iconBarBorderLeft:SetPoint("BOTTOMLEFT")
     iconBarBorderLeft:SetWidth(1)
-    iconBarBorderLeft:SetColorTexture(0.35, 0.35, 0.35, 0.7)
     local iconBarBorderRight = iconBarFrame:CreateTexture(nil, "BORDER")
     iconBarBorderRight:SetPoint("TOPRIGHT")
     iconBarBorderRight:SetPoint("BOTTOMRIGHT")
     iconBarBorderRight:SetWidth(1)
-    iconBarBorderRight:SetColorTexture(0.35, 0.35, 0.35, 0.7)
+    local iconBarBorders = { iconBarBorderTop, iconBarBorderBottom, iconBarBorderLeft, iconBarBorderRight }
 
+    -- The viewer is the default selection: it is selected whenever no group or spell is.
+    local function IsBarSelected()
+        return not selectedGroupIndex and not selectedSpellID
+    end
+
+    local function UpdateBarSelection()
+        local r, g, b, a = 0.35, 0.35, 0.35, 0.7
+        if IsBarSelected() then r, g, b, a = 1, 0.82, 0, 0.8 end
+        for _, line in ipairs(iconBarBorders) do
+            line:SetColorTexture(r, g, b, a)
+        end
+    end
+    UpdateBarSelection()
+
+    -- Fixed band for the strip, so the editor below keeps its position however
+    -- many icons the strip holds. The strip is centered vertically inside it.
     local iconGridLayoutAnchor = CreateFrame("Frame", nil, subPage)
-    iconGridLayoutAnchor:SetPoint("TOPLEFT", iconViewFrame, "TOPLEFT")
-    iconGridLayoutAnchor:SetPoint("TOPRIGHT", iconGridFrame, "TOPRIGHT")
-    iconGridLayoutAnchor:SetHeight(minGridHeight)
+    iconGridLayoutAnchor:SetPoint("TOPLEFT", LEFT_INSET, -16)
+    iconGridLayoutAnchor:SetSize(1, minGridHeight)
 
     iconGridFrame.highlight = iconGridFrame:CreateTexture(nil, "BACKGROUND")
     iconGridFrame.highlight:SetAllPoints()
@@ -581,17 +607,40 @@ local function CreateCooldownGroupsPanel(subPage, page)
     rightPlaceholder:SetText(L["Select a group or spell to edit settings"])
     UI.SetTextMuted(rightPlaceholder)
 
-    local RegisterRightPanelDropdown, CreateRightScrollContent, ClearRightPanel
+    local RegisterRightPanelDropdown, CreateRightScrollContent
     do
         local rpm = Shared.CreateRightPanelManager(rightPanel, rightPlaceholder, DestroyFrame)
         RegisterRightPanelDropdown = rpm.RegisterDropdown
         CreateRightScrollContent = rpm.CreateScrollContent
-        ClearRightPanel = rpm.Clear
+    end
+
+    ShowBarSettings = function(reuseContent)
+        local _, rc = CreateRightScrollContent(700, reuseContent)
+        local view = cooldownBarView
+        ns.RenderCooldownBarSettings({
+            rc = rc,
+            view = view,
+            registerDropdown = RegisterRightPanelDropdown,
+            rerender = function() ShowBarSettings(true) end,
+            isActive = function()
+                return IsBarSelected() and cooldownBarView == view and subPage:IsShown()
+            end,
+        })
+        UpdateBarSelection()
+    end
+
+    -- Callers clear the selection first, so an empty panel falls back to the viewer.
+    local function ClearRightPanel()
+        ShowBarSettings()
     end
 
     local function ShowGroupSettings(groupIndex)
         local groups = GetSpecGroups()
-        if not groups or not groups[groupIndex] then ClearRightPanel(); return end
+        if not groups or not groups[groupIndex] then
+            selectedGroupIndex = nil
+            ClearRightPanel()
+            return
+        end
         local _, rc = CreateRightScrollContent(700)
         local xSlider, ySlider = Shared.RenderGroupSettingsPanel({
             rc = rc, gd = groups[groupIndex], groupIndex = groupIndex,
@@ -643,25 +692,10 @@ local function CreateCooldownGroupsPanel(subPage, page)
                 end
 
                 local _, rc = CreateRightScrollContent(200)
-                local header = rc:CreateFontString(nil, "ARTWORK", "CDM_Font18")
-                header:SetPoint("TOPLEFT", 0, 0)
-                header:SetText(customName)
-                header:SetTextColor(CDM_C.GOLD.r, CDM_C.GOLD.g, CDM_C.GOLD.b, 1)
-
-                local iconContainer = CreateFrame("Frame", nil, rc)
-                iconContainer:SetSize(40, 40)
-                iconContainer:SetPoint("TOPLEFT", 0, -40)
-                local iconTex = iconContainer:CreateTexture(nil, "ARTWORK")
-                iconTex:SetAllPoints()
-                if customIcon then iconTex:SetTexture(customIcon) end
-                CDM_C.ApplyIconTexCoord(iconTex, CDM_C.GetEffectiveZoomAmount())
-                if CDM.BORDER and CDM.BORDER.CreateBorder then
-                    CDM.BORDER:CreateBorder(iconContainer)
-                    if CDM.BORDER.activeBorders then CDM.BORDER.activeBorders[iconContainer] = nil end
-                end
+                local noteY = Shared.CreateSpellPanelHeader(rc, customIcon, customName)
 
                 local note = rc:CreateFontString(nil, "OVERLAY", "CDM_Font14")
-                note:SetPoint("TOPLEFT", 0, -100)
+                note:SetPoint("TOPLEFT", 0, noteY)
                 note:SetPoint("RIGHT", rc, "RIGHT", -4, 0)
                 note:SetJustifyH("LEFT")
                 note:SetText(customEntry.isItem
@@ -707,17 +741,10 @@ local function CreateCooldownGroupsPanel(subPage, page)
                 RefreshLeftPanelIfNeeded()
             end
 
-            local iconContainer = CreateFrame("Frame", nil, rc)
-            iconContainer:SetSize(28, 28)
-            iconContainer:SetPoint("TOPLEFT", 0, yOff)
-            local iconTex = iconContainer:CreateTexture(nil, "ARTWORK")
-            iconTex:SetAllPoints()
-            iconTex:SetTexture(GetPromotedBuffTexture(spellID) or C_Spell.GetSpellTexture(spellID))
-            CDM_C.ApplyIconTexCoord(iconTex, CDM_C.GetEffectiveZoomAmount())
-            if CDM.BORDER and CDM.BORDER.CreateBorder then
-                CDM.BORDER:CreateBorder(iconContainer)
-                if CDM.BORDER.activeBorders then CDM.BORDER.activeBorders[iconContainer] = nil end
-            end
+            local iconContainer
+            yOff, iconContainer = Shared.CreateSpellPanelHeader(rc,
+                GetPromotedBuffTexture(spellID) or C_Spell.GetSpellTexture(spellID),
+                C_Spell.GetSpellName(spellID) or ("Spell " .. spellID), yOff)
 
             local borderColor = CDM:GetSpellBorderColor(currentSpecID, spellID)
             local configuredBorder = CDM_C.GetConfigValue("borderColor", CDM_C.WHITE)
@@ -727,12 +754,6 @@ local function CreateCooldownGroupsPanel(subPage, page)
                     displayedBorder.r, displayedBorder.g, displayedBorder.b, displayedBorder.a or 1
                 )
             end
-
-            local spellName = rc:CreateFontString(nil, "ARTWORK", "CDM_Font18")
-            spellName:SetPoint("LEFT", iconContainer, "RIGHT", 8, 0)
-            spellName:SetText(C_Spell.GetSpellName(spellID) or ("Spell " .. spellID))
-            spellName:SetTextColor(CDM_C.GOLD.r, CDM_C.GOLD.g, CDM_C.GOLD.b, 1)
-            yOff = yOff - 40
 
             local borderLabel = rc:CreateFontString(nil, "OVERLAY", "CDM_Font14")
             borderLabel:SetText(L["Border:"])
@@ -819,24 +840,9 @@ local function CreateCooldownGroupsPanel(subPage, page)
         local _, nativeName, nativeIcon = GetNativeItemCategoryInfo(spellID)
         local displayID = GetDisplaySpellID(spellID)
         local name = trinketName or nativeName or C_Spell.GetSpellName(displayID) or ("Spell " .. spellID)
-        local header = rc:CreateFontString(nil, "ARTWORK", "CDM_Font18")
-        header:SetPoint("TOPLEFT", 0, yOff)
-        header:SetText(name)
-        header:SetTextColor(CDM_C.GOLD.r, CDM_C.GOLD.g, CDM_C.GOLD.b, 1)
-        yOff = yOff - 40
-
-        local iconContainer = CreateFrame("Frame", nil, rc)
-        iconContainer:SetSize(40, 40)
-        iconContainer:SetPoint("TOPLEFT", 0, yOff)
-        local iconTex = iconContainer:CreateTexture(nil, "ARTWORK")
-        iconTex:SetAllPoints()
         local tex = trinketIcon or nativeIcon or GetPromotedBuffTexture(spellID) or C_Spell.GetSpellTexture(displayID)
-        if tex then iconTex:SetTexture(tex) end
-        CDM_C.ApplyIconTexCoord(iconTex, CDM_C.GetEffectiveZoomAmount())
-        if CDM.BORDER and CDM.BORDER.CreateBorder then
-            CDM.BORDER:CreateBorder(iconContainer)
-            if CDM.BORDER.activeBorders then CDM.BORDER.activeBorders[iconContainer] = nil end
-        end
+        local iconContainer
+        yOff, iconContainer = Shared.CreateSpellPanelHeader(rc, tex, name, yOff)
         local promotedBorderColor = IsCooldownBuffTracked(currentSpecID, spellID)
             and CDM.GetSpellBorderColor and CDM:GetSpellBorderColor(currentSpecID, spellID)
         if promotedBorderColor and iconContainer.border then
@@ -844,7 +850,6 @@ local function CreateCooldownGroupsPanel(subPage, page)
                 promotedBorderColor.r, promotedBorderColor.g, promotedBorderColor.b, promotedBorderColor.a or 1
             )
         end
-        yOff = yOff - 54
 
         do
             local existingOv
@@ -2022,6 +2027,7 @@ local function CreateCooldownGroupsPanel(subPage, page)
 
     BuildIconGrid = function()
         ReleaseAllGridIcons()
+        UpdateBarSelection()
 
         local iconGap = GRID_ICON_GAP
 
@@ -2040,17 +2046,33 @@ local function CreateCooldownGroupsPanel(subPage, page)
         local availableWidth = subPage:GetWidth() - LEFT_INSET * 2
             - viewWidth - actionWidth - GRID_SECTION_GAP * 2 - GRID_FRAME_INSET * 2
         if availableWidth <= 0 then availableWidth = 456 end
-        local maxColumns = math.max(1, math.floor((availableWidth + iconGap) / (GRID_MIN_ICON_SIZE + iconGap)))
-        local columns = math.min(math.max(1, totalSpells), maxColumns)
-        local iconSize = math.min(GRID_ICON_SIZE, math.floor((availableWidth - (columns - 1) * iconGap) / columns))
+        -- Pick the row count that gives the largest icons while the whole grid
+        -- still fits one full-size row's height; fewer rows win ties.
+        local columns, iconSize = 1, 0
+        for rowCount = 1, math.max(1, totalSpells) do
+            local cols = math.max(1, math.ceil(totalSpells / rowCount))
+            local heightLimit = math.floor((GRID_ICON_SIZE - (rowCount - 1) * iconGap) / rowCount)
+            if heightLimit <= iconSize then break end
+            local size = math.min(GRID_ICON_SIZE, heightLimit,
+                math.floor((availableWidth - (cols - 1) * iconGap) / cols))
+            if size > iconSize then
+                columns, iconSize = cols, size
+            end
+        end
+        -- Even sizes keep the centered arrow and plus marks on whole pixels.
+        iconSize = math.max(2, iconSize - iconSize % 2)
         actionWidth = showAddIcon and (iconSize + iconGap) or 0
         viewWidth = iconSize + iconGap
         local rows = math.max(1, math.ceil(totalSpells / columns))
         local contentHeight = rows * iconSize + (rows - 1) * iconGap
-        local gridHeight = math.max(GRID_CONTROL_SIZE, contentHeight) + GRID_FRAME_INSET * 2
+        local gridHeight = contentHeight + GRID_FRAME_INSET * 2
         local cfgColor = { r = 0.08, g = 0.08, b = 0.08, a = 0.8 }
 
-        local contentWidth = totalSpells > 0 and (columns * iconSize + (columns - 1) * iconGap) or GRID_MIN_ICON_SIZE
+        iconBarFrame:ClearAllPoints()
+        iconBarFrame:SetPoint("TOPLEFT", iconGridLayoutAnchor, "TOPLEFT", 0,
+            -math.floor((minGridHeight - gridHeight) / 2))
+
+        local contentWidth = totalSpells > 0 and (columns * iconSize + (columns - 1) * iconGap) or iconSize
         local gridWidth = contentWidth + GRID_FRAME_INSET * 2
         iconGridContent:SetSize(contentWidth, contentHeight)
         iconGridFrame:SetWidth(gridWidth)
@@ -2058,7 +2080,6 @@ local function CreateCooldownGroupsPanel(subPage, page)
         iconViewFrame:SetSize(viewWidth, gridHeight)
         iconActionFrame:SetHeight(gridHeight)
         iconGridFrame:SetHeight(gridHeight)
-        iconGridLayoutAnchor:SetHeight(gridHeight)
         addRowIcon:ClearAllPoints()
         addRowIcon:SetSize(iconSize, iconSize)
         addRowIcon:SetPoint("TOPLEFT", iconActionFrame, "TOPLEFT", iconGap - GRID_FRAME_INSET, -GRID_FRAME_INSET)
@@ -2066,6 +2087,11 @@ local function CreateCooldownGroupsPanel(subPage, page)
         rotateBarIcon:SetSize(iconSize, iconSize)
         rotateBarIcon:SetPoint("TOPLEFT", iconViewFrame, "TOPLEFT", GRID_FRAME_INSET, -GRID_FRAME_INSET)
         rotateBarIcon:SetArrowDirection(cooldownBarView == "essential" and "down" or "up")
+        local arrowSize = math.floor(iconSize * 0.375 / 2) * 2
+        rotateArrow:SetSize(arrowSize, arrowSize)
+        local plusLength = math.floor(iconSize * 0.3125 / 2) * 2
+        addRowPlusH:SetSize(plusLength, 2)
+        addRowPlusV:SetSize(2, plusLength)
 
         local function GetSlotPosition(slotIndex)
             local row = math.floor((slotIndex - 1) / columns)
@@ -2173,6 +2199,8 @@ local function CreateCooldownGroupsPanel(subPage, page)
         if selectedSpellID and not selectedSpellGroupIndex then
             selectedSpellID = nil
             ClearRightPanel()
+        elseif IsBarSelected() then
+            ShowBarSettings()
         end
         RefreshAll()
     end
@@ -2485,6 +2513,8 @@ local function CreateCooldownGroupsPanel(subPage, page)
             ShowGroupSettings(selectedGroupIndex)
         elseif selectedSpellID then
             ShowSpellSettings(selectedSpellID, selectedSpellGroupIndex)
+        else
+            ShowBarSettings()
         end
     end)
 
@@ -2518,6 +2548,17 @@ local function CreateCooldownGroupsPanel(subPage, page)
         if not subPage:IsShown() then return end
         RefreshCurrentSpecID()
         ShowGroupSettings(groupIndex)
+        RefreshLeftPanelIfNeeded()
+    end
+
+    function ns.SelectCooldownBar(view)
+        selectedGroupIndex = nil
+        selectedSpellID = nil
+        selectedSpellGroupIndex = nil
+        if view == "essential" or view == "utility" then cooldownBarView = view end
+        if not subPage:IsShown() then return end
+        RefreshCurrentSpecID()
+        ShowBarSettings()
         RefreshLeftPanelIfNeeded()
     end
 end

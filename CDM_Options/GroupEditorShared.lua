@@ -1499,6 +1499,151 @@ function Shared.CreateGroupEditorHelpers(config)
     }
 end
 
+-- Centered title with a divider for whatever the settings panel is editing.
+-- Returns the y offset where the panel's controls start.
+function Shared.CreatePanelTitle(parent, text, yOff)
+    yOff = yOff or 0
+    local title = parent:CreateFontString(nil, "ARTWORK", "CDM_Font24")
+    title:SetPoint("TOPLEFT", 0, yOff)
+    title:SetPoint("TOPRIGHT", 0, yOff)
+    title:SetJustifyH("CENTER")
+    title:SetWordWrap(false)
+    title:SetText(text)
+    title:SetTextColor(CDM_C.GOLD.r, CDM_C.GOLD.g, CDM_C.GOLD.b, 1)
+
+    local divider = parent:CreateTexture(nil, "ARTWORK")
+    UI.StyleBorderLine(divider)
+    divider:SetPoint("TOPLEFT", 0, yOff - 36)
+    divider:SetPoint("TOPRIGHT", 0, yOff - 36)
+
+    return yOff - 50, title
+end
+
+-- Icon and name row at the top of a spell's settings panel. Returns the y
+-- offset where the panel's controls start and the bordered icon frame.
+local SPELL_HEADER_ICON = 36
+function Shared.CreateSpellPanelHeader(parent, texture, name, yOff)
+    yOff = yOff or 0
+    local iconContainer = CreateFrame("Frame", nil, parent)
+    iconContainer:SetSize(SPELL_HEADER_ICON, SPELL_HEADER_ICON)
+    iconContainer:SetPoint("TOPLEFT", 0, yOff)
+    local iconTex = iconContainer:CreateTexture(nil, "ARTWORK")
+    iconTex:SetAllPoints()
+    if texture then iconTex:SetTexture(texture) end
+    CDM_C.ApplyIconTexCoord(iconTex, CDM_C.GetEffectiveZoomAmount())
+    local border = Runtime.BORDER
+    if border and border.CreateBorder then
+        border:CreateBorder(iconContainer)
+        -- Kept out of the live border registry so style refreshes skip this preview.
+        if border.activeBorders then border.activeBorders[iconContainer] = nil end
+    end
+
+    local nameText = parent:CreateFontString(nil, "ARTWORK", "CDM_Font24")
+    nameText:SetPoint("LEFT", iconContainer, "RIGHT", 10, 0)
+    nameText:SetPoint("RIGHT", parent, "RIGHT", -4, 0)
+    nameText:SetJustifyH("LEFT")
+    nameText:SetWordWrap(false)
+    nameText:SetText(name)
+    nameText:SetTextColor(CDM_C.GOLD.r, CDM_C.GOLD.g, CDM_C.GOLD.b, 1)
+
+    return yOff - SPELL_HEADER_ICON - 14, iconContainer
+end
+
+-- Lays out settings top to bottom on parent, writing CDM.db keys. onToggle
+-- runs after a checkbox changes, for panels whose controls depend on it.
+function Shared.CreatePanelBuilder(parent, registerDropdown, onToggle)
+    local db = function() return Runtime.db end
+    local b = { y = 0 }
+
+    function b.Title(text)
+        b.y = Shared.CreatePanelTitle(parent, text, b.y)
+    end
+
+    function b.Header(text, small, gap)
+        b.y = b.y - (gap or 0)
+        local header = parent:CreateFontString(nil, "ARTWORK", small and "CDM_Font14" or "CDM_Font18")
+        header:SetPoint("TOPLEFT", 0, b.y)
+        header:SetText(text)
+        header:SetTextColor(CDM_C.GOLD.r, CDM_C.GOLD.g, CDM_C.GOLD.b, 1)
+        b.y = b.y - (small and 26 or 34)
+    end
+
+    function b.Slider(label, minV, maxV, value, onChange)
+        local slider = Shared.CreateSlider(parent, label, minV, maxV, value, onChange)
+        slider:SetPoint("TOPLEFT", 0, b.y)
+        b.y = b.y - 50
+        return slider
+    end
+
+    function b.DBSlider(label, key, minV, maxV, scope)
+        return b.Slider(label, minV, maxV, db()[key], function(v)
+            db()[key] = v
+            API:Refresh(scope)
+        end)
+    end
+
+    -- Size tables are replaced, not mutated: an unset key reads the shared default table.
+    function b.SizeSlider(label, key, field)
+        return b.Slider(label, 20, 100, db()[key][field], function(v)
+            local current = db()[key]
+            local updated = { w = current.w, h = current.h }
+            updated[field] = v
+            db()[key] = updated
+            API:Refresh("LAYOUT")
+        end)
+    end
+
+    function b.Swatch(label, key)
+        local swatch = UI.CreateColorSwatch(parent, label, key, "STYLE")
+        swatch:SetPoint("TOPLEFT", 0, b.y)
+        b.y = b.y - 36
+    end
+
+    function b.Checkbox(label, key, scope)
+        local checkbox = UI.CreateModernCheckbox(parent, label, db()[key], function(checked)
+            db()[key] = checked
+            API:Refresh(scope or "LAYOUT")
+            if onToggle then onToggle() end
+        end)
+        checkbox:SetPoint("TOPLEFT", 0, b.y)
+        b.y = b.y - 36
+    end
+
+    function b.Dropdown(label)
+        local lbl = parent:CreateFontString(nil, "OVERLAY", "CDM_Font14")
+        lbl:SetText(label)
+        lbl:SetPoint("TOPLEFT", 0, b.y)
+        b.y = b.y - 22
+        local dropdown = registerDropdown(UI.CreateDropdown(parent))
+        dropdown:SetWidth(180)
+        dropdown:SetPoint("TOPLEFT", 0, b.y)
+        b.y = b.y - 40
+        return dropdown, lbl
+    end
+
+    function b.PositionDropdown(label, key, default, scope)
+        local dropdown, lbl = b.Dropdown(label)
+        dropdown:SetDefaultText(db()[key] or default or "CENTER")
+        UI.SetupPositionDropdown(dropdown,
+            function() return db()[key] or default end,
+            function(pos)
+                db()[key] = pos
+                dropdown:SetDefaultText(pos)
+                API:Refresh(scope or "STYLE")
+            end)
+        return dropdown, lbl
+    end
+
+    -- Sizes the parent to its content and returns that height.
+    function b.Finish()
+        local height = math.abs(b.y) + 20
+        parent:SetHeight(height)
+        return height
+    end
+
+    return b
+end
+
 function Shared.RenderGroupSettingsPanel(config)
     local rc = config.rc
     local gd = config.gd
@@ -1510,11 +1655,7 @@ function Shared.RenderGroupSettingsPanel(config)
     local tf = config.textFields
     local yOff = 0
 
-    local nameHeader = rc:CreateFontString(nil, "ARTWORK", "CDM_Font18")
-    nameHeader:SetPoint("TOPLEFT", 0, yOff)
-    nameHeader:SetText(gd.name or ("Group " .. groupIndex))
-    nameHeader:SetTextColor(CDM_C.GOLD.r, CDM_C.GOLD.g, CDM_C.GOLD.b, 1)
-    yOff = yOff - 34
+    yOff = Shared.CreatePanelTitle(rc, gd.name or ("Group " .. groupIndex), yOff)
 
     local growLabel = rc:CreateFontString(nil, "OVERLAY", "CDM_Font14")
     growLabel:SetText(L["Grow Direction"])

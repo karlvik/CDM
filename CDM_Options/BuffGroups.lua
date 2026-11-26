@@ -27,10 +27,10 @@ local ICON_SIZE = 30
 local ROW_HEIGHT = Shared.SPELL_ROW_H
 local GROUP_HEADER_H = Shared.GROUP_HEADER_H
 local GROUP_GAP = Shared.GROUP_GAP
-local GRID_ICON_SIZE = 32
+local GRID_ICON_SIZE = 40
 local GRID_ICON_GAP = 2
-local GRID_MIN_ICON_SIZE = 24
 local GRID_FRAME_INSET = 6
+local GRID_BAND_HEIGHT = GRID_ICON_SIZE + GRID_FRAME_INSET * 2
 
 StaticPopupDialogs["CDM_CONFIRM_DELETE_GROUP"] = {
     text = "",
@@ -57,6 +57,7 @@ local function CreateBuffGroupsPanel(page)
     local expandedGroups = {}
     local RefreshAll
     local ShowSpellSettings
+    local ShowViewerSettings
     local GetCustomBuffEntry
     local IsCustomBuffSpell
     local renameLastClickTime = 0
@@ -264,18 +265,50 @@ local function CreateBuffGroupsPanel(page)
         CancelDrag = dragDrop.CancelDrag
     end
 
+    -- Fixed band for the strip, so the editor below keeps its position however
+    -- many icons the strip holds. The strip is centered vertically inside it.
+    local iconGridLayoutAnchor = CreateFrame("Frame", nil, page)
+    iconGridLayoutAnchor:SetPoint("TOPLEFT", LEFT_INSET, -16)
+    iconGridLayoutAnchor:SetSize(1, GRID_BAND_HEIGHT)
+
     -- Ungrouped buffs live in an icon grid at the top (same structure as the
     -- Cooldowns panel), which doubles as the drop target for un-grouping.
-    local iconGridFrame = CreateFrame("Frame", nil, page, "BackdropTemplate")
-    iconGridFrame:SetPoint("TOPLEFT", LEFT_INSET, -16)
-    iconGridFrame:SetSize(GRID_ICON_SIZE + GRID_FRAME_INSET * 2, GRID_ICON_SIZE + GRID_FRAME_INSET * 2)
+    -- Clicking its padding selects the Buff viewer itself; icon and add
+    -- buttons sit above it and keep their own clicks.
+    local iconGridFrame = CreateFrame("Button", nil, page, "BackdropTemplate")
+    iconGridFrame:SetPoint("TOPLEFT", iconGridLayoutAnchor, "TOPLEFT")
+    iconGridFrame:SetSize(GRID_BAND_HEIGHT, GRID_BAND_HEIGHT)
     iconGridFrame:SetBackdrop({
         bgFile = "Interface\\Buttons\\WHITE8X8",
         edgeFile = "Interface\\Buttons\\WHITE8X8",
         edgeSize = 1,
     })
     iconGridFrame:SetBackdropColor(0.035, 0.035, 0.035, 0.65)
-    iconGridFrame:SetBackdropBorderColor(0.35, 0.35, 0.35, 0.7)
+    iconGridFrame:RegisterForClicks("LeftButtonUp")
+    iconGridFrame:SetScript("OnClick", function()
+        selectedGroupIndex = nil
+        selectedSpellID = nil
+        selectedSpellGroupIndex = nil
+        ShowViewerSettings()
+        RefreshLeftPanelIfNeeded()
+    end)
+    local iconGridHover = iconGridFrame:CreateTexture(nil, "HIGHLIGHT")
+    iconGridHover:SetAllPoints()
+    iconGridHover:SetColorTexture(1, 0.82, 0, 0.06)
+
+    -- The viewer is the default selection: it is selected whenever nothing else is.
+    local function IsViewerSelected()
+        return not selectedGroupIndex and not selectedSpellID and not pickerActiveGroupIndex
+    end
+
+    local function UpdateViewerSelection()
+        if IsViewerSelected() then
+            iconGridFrame:SetBackdropBorderColor(1, 0.82, 0, 0.8)
+        else
+            iconGridFrame:SetBackdropBorderColor(0.35, 0.35, 0.35, 0.7)
+        end
+    end
+    UpdateViewerSelection()
 
     local addCustomBuffButton = CreateFrame("Button", nil, iconGridFrame, "BackdropTemplate")
     addCustomBuffButton:SetBackdrop({
@@ -376,7 +409,7 @@ local function CreateBuffGroupsPanel(page)
     end
 
     local buttonRow = CreateFrame("Frame", nil, page)
-    buttonRow:SetPoint("TOPLEFT", iconGridFrame, "BOTTOMLEFT", 0, -6)
+    buttonRow:SetPoint("TOPLEFT", iconGridLayoutAnchor, "BOTTOMLEFT", 0, -6)
     buttonRow:SetPoint("TOPRIGHT", page, "TOPRIGHT", -10, 0)
     buttonRow:SetHeight(26)
 
@@ -384,7 +417,7 @@ local function CreateBuffGroupsPanel(page)
         buttonRow:ClearAllPoints()
         if currentSpecID == playerSpecID then
             iconGridFrame:Show()
-            buttonRow:SetPoint("TOPLEFT", iconGridFrame, "BOTTOMLEFT", 0, -6)
+            buttonRow:SetPoint("TOPLEFT", iconGridLayoutAnchor, "BOTTOMLEFT", 0, -6)
             buttonRow:SetPoint("TOPRIGHT", page, "TOPRIGHT", -10, 0)
         else
             iconGridFrame:Hide()
@@ -415,9 +448,22 @@ local function CreateBuffGroupsPanel(page)
     local rightPanelManager = Shared.CreateRightPanelManager(rightPanel, rightPlaceholder, DestroyFrame)
     local RegisterRightPanelDropdown = rightPanelManager.RegisterDropdown
     local CreateRightScrollContent = rightPanelManager.CreateScrollContent
-    local ClearRightPanel = function()
+
+    ShowViewerSettings = function(reuseContent)
         pickerActiveGroupIndex = nil
-        rightPanelManager.Clear()
+        local _, rc = CreateRightScrollContent(700, reuseContent)
+        ns.RenderBuffViewerSettings({
+            rc = rc,
+            registerDropdown = RegisterRightPanelDropdown,
+            rerender = function() ShowViewerSettings(true) end,
+            isActive = function() return IsViewerSelected() and page:IsShown() end,
+        })
+        UpdateViewerSelection()
+    end
+
+    -- Callers clear the selection first, so an empty panel falls back to the viewer.
+    local ClearRightPanel = function()
+        ShowViewerSettings()
     end
 
     local function GetViewerSpellListForSpec(specID)
@@ -537,7 +583,11 @@ local function CreateBuffGroupsPanel(page)
     local function ShowGroupSettings(groupIndex)
         pickerActiveGroupIndex = nil
         local groups = GetSpecGroups()
-        if not groups or not groups[groupIndex] then ClearRightPanel(); return end
+        if not groups or not groups[groupIndex] then
+            selectedGroupIndex = nil
+            ClearRightPanel()
+            return
+        end
         local _, rc = CreateRightScrollContent(700)
         local xSlider, ySlider = Shared.RenderGroupSettingsPanel({
             rc = rc, gd = groups[groupIndex], groupIndex = groupIndex,
@@ -1101,36 +1151,15 @@ local function CreateBuffGroupsPanel(page)
 
         local _, rc = CreateRightScrollContent(700)
 
-        local yOff = 0
-
-        local iconContainer = CreateFrame("Frame", nil, rc)
-        iconContainer:SetSize(28, 28)
-        iconContainer:SetPoint("TOPLEFT", 0, yOff)
-
-        local iconTex = iconContainer:CreateTexture(nil, "ARTWORK")
-        iconTex:SetAllPoints()
         local cbEntry = GetCustomBuffEntry(displaySpellID)
         local tex = (cbEntry and cbEntry.icon) or C_Spell.GetSpellTexture(displaySpellID)
-        if tex then iconTex:SetTexture(tex) end
-        CDM_C.ApplyIconTexCoord(iconTex, CDM_C.GetEffectiveZoomAmount())
-
-        if CDM.BORDER and CDM.BORDER.CreateBorder then
-            CDM.BORDER:CreateBorder(iconContainer)
-            if CDM.BORDER.activeBorders then
-                CDM.BORDER.activeBorders[iconContainer] = nil
-            end
-        end
+        local yOff, iconContainer = Shared.CreateSpellPanelHeader(rc, tex,
+            C_Spell.GetSpellName(displaySpellID) or L["Unknown"])
 
         local existingColor = CDM.GetSpellBorderColor and CDM:GetSpellBorderColor(currentSpecID, spellID)
         if existingColor and iconContainer.border then
             iconContainer.border:SetBackdropBorderColor(existingColor.r, existingColor.g, existingColor.b, 1)
         end
-
-        local spellName = rc:CreateFontString(nil, "ARTWORK", "CDM_Font18")
-        spellName:SetPoint("LEFT", iconContainer, "RIGHT", 8, 0)
-        spellName:SetText(C_Spell.GetSpellName(displaySpellID) or L["Unknown"])
-        spellName:SetTextColor(CDM_C.GOLD.r, CDM_C.GOLD.g, CDM_C.GOLD.b, 1)
-        yOff = yOff - 40
 
         local function BuildAppearance(yOff)
             local borderLabel = rc:CreateFontString(nil, "OVERLAY", "CDM_Font14")
@@ -1833,6 +1862,7 @@ local function CreateBuffGroupsPanel(page)
 
     local function BuildIconGrid()
         ReleaseAllGridIcons()
+        UpdateViewerSelection()
 
         local iconGap = GRID_ICON_GAP
 
@@ -1843,14 +1873,33 @@ local function CreateBuffGroupsPanel(page)
 
         local availableWidth = math.max(GRID_ICON_SIZE, page:GetWidth() - LEFT_INSET - 200 - GRID_FRAME_INSET * 2)
         local totalSlots = #mergedList + 1
-        local columns = math.min(totalSlots, math.max(1, math.floor((availableWidth + iconGap) / (GRID_MIN_ICON_SIZE + iconGap))))
-        local iconSize = math.min(GRID_ICON_SIZE, math.floor((availableWidth - (columns - 1) * iconGap) / columns))
+        -- Pick the row count that gives the largest icons while the whole grid
+        -- still fits one full-size row's height; fewer rows win ties.
+        local columns, iconSize = 1, 0
+        for rowCount = 1, totalSlots do
+            local cols = math.ceil(totalSlots / rowCount)
+            local heightLimit = math.floor((GRID_ICON_SIZE - (rowCount - 1) * iconGap) / rowCount)
+            if heightLimit <= iconSize then break end
+            local size = math.min(GRID_ICON_SIZE, heightLimit,
+                math.floor((availableWidth - (cols - 1) * iconGap) / cols))
+            if size > iconSize then
+                columns, iconSize = cols, size
+            end
+        end
+        -- Even sizes keep the centered plus mark on whole pixels.
+        iconSize = math.max(2, iconSize - iconSize % 2)
         local totalRows = math.ceil(totalSlots / columns)
         local tooltipOverrideMap = BuildTooltipOverrideMap()
-        iconGridFrame:SetSize(columns * (iconSize + iconGap) - iconGap + GRID_FRAME_INSET * 2,
-            totalRows * (iconSize + iconGap) - iconGap + GRID_FRAME_INSET * 2)
+        local gridHeight = totalRows * (iconSize + iconGap) - iconGap + GRID_FRAME_INSET * 2
+        iconGridFrame:SetSize(columns * (iconSize + iconGap) - iconGap + GRID_FRAME_INSET * 2, gridHeight)
+        iconGridFrame:ClearAllPoints()
+        iconGridFrame:SetPoint("TOPLEFT", iconGridLayoutAnchor, "TOPLEFT", 0,
+            -math.floor((GRID_BAND_HEIGHT - gridHeight) / 2))
         addCustomBuffButton:ClearAllPoints()
         addCustomBuffButton:SetSize(iconSize, iconSize)
+        local plusLength = math.floor(iconSize * 0.3125 / 2) * 2
+        plusHorizontal:SetSize(plusLength, 2)
+        plusVertical:SetSize(2, plusLength)
         addCustomBuffButton:SetPoint("TOPLEFT", GRID_FRAME_INSET + (#mergedList % columns) * (iconSize + iconGap),
             -GRID_FRAME_INSET - math.floor(#mergedList / columns) * (iconSize + iconGap))
 
@@ -2369,6 +2418,8 @@ local function CreateBuffGroupsPanel(page)
             ShowGroupSettings(selectedGroupIndex)
         elseif selectedSpellID then
             ShowSpellSettings(selectedSpellID, selectedSpellGroupIndex)
+        else
+            ShowViewerSettings()
         end
     end)
 
@@ -2397,49 +2448,16 @@ local function CreateBuffGroupsPanel(page)
         ShowGroupSettings(groupIndex)
         RefreshLeftPanelIfNeeded()
     end
-end
 
-local function CreateBuffGroupsTab(page)
-    local tabBar = UI.CreateSubTabBar(page, {
-        { id = "buffs", label = L["Buffs"] },
-        { id = "general", label = L["General"] },
-        { id = "text", label = L["Text"] },
-    }, "buffs", 100, true)
-    ns.SelectBuffSubTab = tabBar.selectTab
-    CreateBuffGroupsPanel(tabBar.subPages.buffs)
-    ns._CreateBuffTextPanel(tabBar.subPages.text, page)
-
-    local generalPage = tabBar.subPages.general
-
-    local content = UI.CreateScrollableTab(generalPage, "CDM_BuffGeneralScrollFrame", 690)
-    local header = UI.CreateHeader(content, L["Buff"])
-    header:SetPoint("TOPLEFT", 0, 0)
-    local width = ns.CreateIconSizeSlider(content, L["Width"], "sizeBuff", "w")
-    width:SetPoint("TOPLEFT", header, "BOTTOMLEFT", 0, -15)
-    local height = ns.CreateIconSizeSlider(content, L["Height"], "sizeBuff", "h")
-    height:SetPoint("TOPLEFT", width, "BOTTOMLEFT", 0, -10)
-    local spacing = UI.CreateModernSlider(content, L["Icon Spacing"], -1, 30, CDM.db.buffSpacing, function(v)
-        CDM.db.buffSpacing = v
-        API:Refresh("LAYOUT")
-    end)
-    spacing:SetPoint("TOPLEFT", height, "BOTTOMLEFT", 0, -10)
-
-    local growLabel = content:CreateFontString(nil, "OVERLAY", "CDM_Font14")
-    growLabel:SetText(L["Grow Direction"])
-    growLabel:SetPoint("TOPLEFT", spacing, "BOTTOMLEFT", 0, -15)
-    local growDropdown = UI.CreateDropdown(content)
-    growDropdown:SetSize(200, 26)
-    growDropdown:SetPoint("TOPLEFT", growLabel, "BOTTOMLEFT", 0, -5)
-    local function GrowValue() return CDM.db.buffGrowDirection or "CENTER_H" end
-    UI.SetupValueDropdown(growDropdown, Shared.GROW_OPTIONS, GrowValue, function(value, label)
-        CDM.db.buffGrowDirection = value
-        growDropdown:SetDefaultText(label)
-        API:Refresh("LAYOUT")
-    end)
-    content:HookScript("OnShow", function() growDropdown:SetDefaultText(Shared.GetGrowLabel(GrowValue())) end)
-    growDropdown:SetDefaultText(Shared.GetGrowLabel(GrowValue()))
-
-    ns._CreateBuffViewerAnchorControls(content, growDropdown)
+    function ns.SelectBuffViewer()
+        selectedGroupIndex = nil
+        selectedSpellID = nil
+        selectedSpellGroupIndex = nil
+        if not page:IsShown() then return end
+        RefreshCurrentSpecID()
+        ShowViewerSettings()
+        RefreshLeftPanelIfNeeded()
+    end
 end
 
 -- Anchor controls for the main Buff viewer, matching the buff group editor.
@@ -2454,105 +2472,102 @@ local BUFF_VIEWER_REL_LABELS = {
 }
 local DEFAULT_BUFF_POSITION = { point = "CENTER", x = 0, y = -149 }
 
-function ns._CreateBuffViewerAnchorControls(content, previous)
-    local function Target() return CDM.db.buffAnchorTarget or "screen" end
-    local function GetOffsets()
-        if Target() ~= "screen" then
-            return CDM.db.buffAnchorOffsetX or 0, CDM.db.buffAnchorOffsetY or 0
-        end
-        local positions = CDM.db.editModePositions
-        local p = positions and positions[CDM_C.VIEWERS.BUFF] and positions[CDM_C.VIEWERS.BUFF].Default
-        return p and p.x or DEFAULT_BUFF_POSITION.x, p and p.y or DEFAULT_BUFF_POSITION.y
+local function BuffAnchorTarget() return CDM.db.buffAnchorTarget or "screen" end
+
+local function GetBuffOffsets()
+    if BuffAnchorTarget() ~= "screen" then
+        return CDM.db.buffAnchorOffsetX or 0, CDM.db.buffAnchorOffsetY or 0
     end
-    local function SetOffset(axis, value)
-        if Target() ~= "screen" then
-            CDM.db[axis == "x" and "buffAnchorOffsetX" or "buffAnchorOffsetY"] = value
-        else
-            ns.EnsureViewerPosition(CDM_C.VIEWERS.BUFF, DEFAULT_BUFF_POSITION)[axis] = value
-        end
+    local positions = CDM.db.editModePositions
+    local p = positions and positions[CDM_C.VIEWERS.BUFF] and positions[CDM_C.VIEWERS.BUFF].Default
+    return p and p.x or DEFAULT_BUFF_POSITION.x, p and p.y or DEFAULT_BUFF_POSITION.y
+end
+
+local function SetBuffOffset(axis, value)
+    if BuffAnchorTarget() ~= "screen" then
+        CDM.db[axis == "x" and "buffAnchorOffsetX" or "buffAnchorOffsetY"] = value
+    else
+        ns.EnsureViewerPosition(CDM_C.VIEWERS.BUFF, DEFAULT_BUFF_POSITION)[axis] = value
+    end
+    API:Refresh("LAYOUT")
+end
+
+-- Renders the main Buff viewer settings into the Buffs editor's right panel.
+-- ctx: rc, registerDropdown, rerender, isActive (see RenderCooldownBarSettings).
+function ns.RenderBuffViewerSettings(ctx)
+    -- Reused panels only clear child frames, so every region lives on this body.
+    local body = CreateFrame("Frame", nil, ctx.rc)
+    body:SetPoint("TOPLEFT")
+    body:SetPoint("TOPRIGHT")
+    local b = Shared.CreatePanelBuilder(body, ctx.registerDropdown, ctx.rerender)
+
+    b.Title(L["Buffs"])
+
+    local growDropdown = b.Dropdown(L["Grow Direction"])
+    local function GrowValue() return CDM.db.buffGrowDirection or "CENTER_H" end
+    growDropdown:SetDefaultText(Shared.GetGrowLabel(GrowValue()))
+    UI.SetupValueDropdown(growDropdown, Shared.GROW_OPTIONS, GrowValue, function(value, label)
+        CDM.db.buffGrowDirection = value
+        growDropdown:SetDefaultText(label)
         API:Refresh("LAYOUT")
-    end
+    end)
 
-    local anchorHeader = UI.CreateHeader(content, L["Anchor"])
-    anchorHeader:SetPoint("TOPLEFT", previous, "BOTTOMLEFT", 0, -25)
+    b.DBSlider(L["Spacing"], "buffSpacing", -1, 30, "LAYOUT")
+    b.SizeSlider(L["Icon Width"], "sizeBuff", "w")
+    b.SizeSlider(L["Icon Height"], "sizeBuff", "h")
 
-    local targetLabel = content:CreateFontString(nil, "OVERLAY", "CDM_Font14")
-    targetLabel:SetText(L["Anchor To"])
-    targetLabel:SetPoint("TOPLEFT", anchorHeader, "BOTTOMLEFT", 0, -14)
+    b.Header(L["Text"], false, 10)
+    b.Header(L["Cooldown"], true)
+    b.Swatch(L["Color"], "buffCooldownColor")
+    b.DBSlider(L["Font Size"], "buffCooldownFontSize", 8, 32, "STYLE")
 
-    local targetDropdown = UI.CreateDropdown(content)
-    targetDropdown:SetSize(200, 26)
-    targetDropdown:SetPoint("TOPLEFT", targetLabel, "BOTTOMLEFT", 0, -5)
+    b.Header(L["Stacks (Charges)"], true, 6)
+    b.Swatch(L["Color"], "countColor")
+    b.DBSlider(L["Font Size"], "countFontSize", 8, 32, "STYLE")
+    b.PositionDropdown(L["Position"], "countPositionMain")
+    b.DBSlider(L["X Offset"], "countOffsetXMain", -20, 20, "STYLE")
+    b.DBSlider(L["Y Offset"], "countOffsetYMain", -20, 20, "STYLE")
 
-    local anchorLabel = content:CreateFontString(nil, "OVERLAY", "CDM_Font14")
-    anchorLabel:SetText(L["Anchor Point"])
-    anchorLabel:SetPoint("TOPLEFT", targetDropdown, "BOTTOMLEFT", 0, -14)
-    local anchorDropdown = UI.CreateDropdown(content)
-    anchorDropdown:SetSize(200, 26)
-    anchorDropdown:SetPoint("TOPLEFT", anchorLabel, "BOTTOMLEFT", 0, -5)
-    UI.SetupPositionDropdown(anchorDropdown,
-        function() return CDM.db.buffAnchorPoint or "BOTTOM" end,
-        function(value)
-            CDM.db.buffAnchorPoint = value
-            anchorDropdown:SetDefaultText(value)
-            API:Refresh("LAYOUT")
-        end)
-
-    local relLabel = content:CreateFontString(nil, "OVERLAY", "CDM_Font14")
-    relLabel:SetPoint("TOPLEFT", anchorDropdown, "BOTTOMLEFT", 0, -14)
-    local relDropdown = UI.CreateDropdown(content)
-    relDropdown:SetSize(200, 26)
-    relDropdown:SetPoint("TOPLEFT", relLabel, "BOTTOMLEFT", 0, -5)
-    UI.SetupPositionDropdown(relDropdown,
-        function() return CDM.db.buffAnchorRelativeTo or "TOP" end,
-        function(value)
-            CDM.db.buffAnchorRelativeTo = value
-            relDropdown:SetDefaultText(value)
-            API:Refresh("LAYOUT")
-        end)
-
-    local x0, y0 = GetOffsets()
-    local xSlider = UI.CreateModernSlider(content, L["X Offset"], -840, 840, x0, function(v) SetOffset("x", v) end)
-    local ySlider = UI.CreateModernSlider(content, L["Y Offset"], -470, 470, y0, function(v) SetOffset("y", v) end)
-
-    local function UpdateControls()
-        local target = Target()
-        local isScreen = target == "screen"
-        targetDropdown:SetDefaultText(UI.GetOptionLabel(BUFF_VIEWER_TARGETS, target, L["Screen"]))
-        anchorLabel:SetShown(not isScreen)
-        anchorDropdown:SetShown(not isScreen)
-        relLabel:SetShown(not isScreen)
-        relDropdown:SetShown(not isScreen)
-        relLabel:SetText(BUFF_VIEWER_REL_LABELS[target] or L["Relative Point"])
-        anchorDropdown:SetDefaultText(CDM.db.buffAnchorPoint or "BOTTOM")
-        relDropdown:SetDefaultText(CDM.db.buffAnchorRelativeTo or "TOP")
-        xSlider:ClearAllPoints()
-        xSlider:SetPoint("TOPLEFT", isScreen and targetDropdown or relDropdown, "BOTTOMLEFT", 0, -15)
-        ySlider:SetPoint("TOPLEFT", xSlider, "BOTTOMLEFT", 0, -10)
-        local x, y = GetOffsets()
-        xSlider:UpdateUIValue(x)
-        ySlider:UpdateUIValue(y)
-    end
-
-    UI.SetupValueDropdown(targetDropdown, BUFF_VIEWER_TARGETS, Target, function(value)
-        if value ~= Target() and value ~= "screen" then
+    b.Header(L["Anchor"], false, 10)
+    local target = BuffAnchorTarget()
+    local targetDropdown = b.Dropdown(L["Anchor To"])
+    targetDropdown:SetDefaultText(UI.GetOptionLabel(BUFF_VIEWER_TARGETS, target, L["Screen"]))
+    UI.SetupValueDropdown(targetDropdown, BUFF_VIEWER_TARGETS, BuffAnchorTarget, function(value)
+        if value ~= BuffAnchorTarget() and value ~= "screen" then
             CDM.db.buffAnchorOffsetX, CDM.db.buffAnchorOffsetY = 0, 0
         end
         CDM.db.buffAnchorTarget = value
         -- The legacy "move buffs down" option would override this choice.
         CDM.db.moveBuffsDown = false
-        UpdateControls()
         API:Refresh("LAYOUT")
+        ctx.rerender()
     end)
 
+    if target ~= "screen" then
+        b.PositionDropdown(L["Anchor Point"], "buffAnchorPoint", "BOTTOM", "LAYOUT")
+        b.PositionDropdown(BUFF_VIEWER_REL_LABELS[target] or L["Relative Point"],
+            "buffAnchorRelativeTo", "TOP", "LAYOUT")
+    end
+
+    local x0, y0 = GetBuffOffsets()
+    local xSlider = b.Slider(L["X Offset"], -840, 840, x0, function(v) SetBuffOffset("x", v) end)
+    local ySlider = b.Slider(L["Y Offset"], -470, 470, y0, function(v) SetBuffOffset("y", v) end)
     if ns.RegisterAnchorPositionUpdater then
         ns.RegisterAnchorPositionUpdater("buff", function(x, y)
+            if not ctx.isActive() then return end
             xSlider:UpdateUIValue(x)
             ySlider:UpdateUIValue(y)
         end)
     end
-    content:HookScript("OnShow", UpdateControls)
-    UpdateControls()
+
+    ctx.rc:SetHeight(b.Finish())
+end
+
+local function CreateBuffGroupsTab(page)
+    local buffsPage = CreateFrame("Frame", nil, page)
+    buffsPage:SetAllPoints()
+    buffsPage.controls = {}
+    CreateBuffGroupsPanel(buffsPage)
 end
 
 API:RegisterConfigTab("buffgroups", L["Buffs"], CreateBuffGroupsTab, 8)

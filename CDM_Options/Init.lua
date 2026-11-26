@@ -52,6 +52,12 @@ if CDM_C.ApplyShadow then
     CDM_C.ApplyShadow(Font18)
 end
 
+local Font24 = _G["CDM_Font24"] or CreateFont("CDM_Font24")
+Font24:SetFont(EXPRESSWAY_FONT, 24, "")
+if CDM_C.ApplyShadow then
+    CDM_C.ApplyShadow(Font24)
+end
+
 StaticPopupDialogs["CDM_COPY_URL"] = {
     text = L["Copy this URL:"],
     button1 = L["Close"],

@@ -1354,22 +1354,19 @@ local function GetSettingsTarget(key)
     local resourceKey = key:match("^resource_(.+)$")
     if key == "essential" or key == "utility" then
         return "layout", function()
-            if ns.ShowLayoutGeneralSection then ns.ShowLayoutGeneralSection(key) end
+            if ns.SelectCooldownBar then ns.SelectCooldownBar(key) end
         end
     elseif cooldownGroup then
         return "layout", function()
-            -- Select first so the sub-tab's OnShow renders this group.
             if ns.SelectCooldownGroup then ns.SelectCooldownGroup(cooldownGroup) end
-            if ns.SelectLayoutSubTab then ns.SelectLayoutSubTab("cooldowns") end
         end
     elseif key == "buff" then
         return "buffgroups", function()
-            if ns.SelectBuffSubTab then ns.SelectBuffSubTab("general") end
+            if ns.SelectBuffViewer then ns.SelectBuffViewer() end
         end
     elseif buffGroup then
         return "buffgroups", function()
             if ns.SelectBuffGroup then ns.SelectBuffGroup(buffGroup) end
-            if ns.SelectBuffSubTab then ns.SelectBuffSubTab("buffs") end
         end
     elseif key == "buff_bar" then
         return "bars"
