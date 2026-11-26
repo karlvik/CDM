@@ -281,10 +281,9 @@ local function StyleSliderWithSteppers(control)
         slider.Thumb:SetVertexColor(c, c, c, 1)
     end
 
-    -- Glyphs drawn as textures: font "-"/"+" sit off the track's vertical centre.
-    local STEPPER_LEN, STEPPER_THICK = 8, 2
-    for _, info in ipairs({ { control.Back, false }, { control.Forward, true } }) do
-        local button, isPlus = info[1], info[2]
+    -- sliderarrow.tga points right; the back stepper mirrors it.
+    for _, info in ipairs({ { control.Back, true }, { control.Forward, false } }) do
+        local button, mirrored = info[1], info[2]
         for _, region in ipairs({ button:GetRegions() }) do region:Hide() end
         button:SetSize(16, 20)
         -- Reuse the template's anchor (re-anchoring to the slider could loop) and
@@ -295,26 +294,16 @@ local function StyleSliderWithSteppers(control)
             button:SetPoint(point, relativeTo, relativePoint, x, 0)
         end
 
-        local bars = {}
-        local horizontal = button:CreateTexture(nil, "OVERLAY")
-        horizontal:SetSize(STEPPER_LEN, STEPPER_THICK)
-        horizontal:SetPoint("CENTER")
-        bars[1] = horizontal
-        if isPlus then
-            local vertical = button:CreateTexture(nil, "OVERLAY")
-            vertical:SetSize(STEPPER_THICK, STEPPER_LEN)
-            vertical:SetPoint("CENTER")
-            bars[2] = vertical
-        end
-
-        local function SetGlyphColor(r, g, b)
-            for _, bar in ipairs(bars) do bar:SetColorTexture(r, g, b, 1) end
-        end
-        SetGlyphColor(0.65, 0.65, 0.65)
+        local arrow = button:CreateTexture(nil, "OVERLAY")
+        arrow:SetTexture("Interface\\AddOns\\CDM\\Media\\Textures\\sliderarrow")
+        arrow:SetSize(16, 16)
+        arrow:SetPoint("CENTER")
+        if mirrored then arrow:SetTexCoord(1, 0, 0, 1) end
+        arrow:SetVertexColor(0.65, 0.65, 0.65, 1)
         button:HookScript("OnEnter", function()
-            if button:IsEnabled() then SetGlyphColor(GOLD.r, GOLD.g, GOLD.b) end
+            if button:IsEnabled() then arrow:SetVertexColor(GOLD.r, GOLD.g, GOLD.b, 1) end
         end)
-        button:HookScript("OnLeave", function() SetGlyphColor(0.65, 0.65, 0.65) end)
+        button:HookScript("OnLeave", function() arrow:SetVertexColor(0.65, 0.65, 0.65, 1) end)
     end
 
     slider:HookScript("OnValueChanged", UpdateFill)

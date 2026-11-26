@@ -6,7 +6,7 @@ local CDM = Runtime
 local UI = ns.ConfigUI
 local L = Runtime.L
 
-local generalExpanded = {}
+local generalExpanded = { essential = true }
 
 local function CreateLayoutTab(page, tabId)
     local tabBar = UI.CreateSubTabBar(page, {
@@ -95,9 +95,13 @@ local function CreateLayoutTab(page, tabId)
         return section, body
     end
 
-    local _, layout = CollapsibleSection("layout", L["Layout Settings"], 40)
+    -- Uncollapsible top block; registered in `sections` so the next section anchors below it.
+    local topBlock = CreateFrame("Frame", nil, content)
+    topBlock:SetPoint("TOPLEFT")
+    topBlock:SetSize(520, 40)
+    sections[#sections + 1] = topBlock
 
-    generalPage.controls.l1 = UI.CreateModernSlider(layout, L["Icon Spacing"], -1, 30, CDM.db.spacing, function(v) CDM.db.spacing = v; API:Refresh("LAYOUT") end)
+    generalPage.controls.l1 = UI.CreateModernSlider(topBlock, L["Icon Spacing"], -1, 30, CDM.db.spacing, function(v) CDM.db.spacing = v; API:Refresh("LAYOUT") end)
     generalPage.controls.l1:SetPoint("TOPLEFT")
 
     local _, essential = CollapsibleSection("essential", L["Essential"], 240)
