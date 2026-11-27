@@ -64,7 +64,6 @@ ns.ConfigKeys = {
                 "chargeHideSwipe",
                 "swipeColor",
                 "hideGCDSwipe",
-                "desaturateOutOfResources",
             },
         },
         text = {

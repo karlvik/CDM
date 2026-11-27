@@ -3,6 +3,7 @@ local CDM = _G[AddonName]
 local GetFrameData = CDM.GetFrameData
 local GetSpellCooldown = C_Spell.GetSpellCooldown
 local GetSpellCharges = C_Spell.GetSpellCharges
+local IsSpellUsable = C_Spell.IsSpellUsable
 local FindOverride = C_SpellBook and C_SpellBook.FindSpellOverrideByID
 local IsSecret = issecretvalue or function() return false end
 local VIEWERS = CDM.CONST.VIEWERS
@@ -38,6 +39,7 @@ function CDM:ScanSpellOverrideFeatures()
         for _, entry in pairs(entries or {}) do
             if type(entry) == "table" then
                 if entry.suppressGCD then gates.gcd = true end
+                if entry.ignoreRange then gates.range = true end
                 if entry.replaceBuffSpellID then gates.replacement = true end
             end
         end
@@ -56,9 +58,39 @@ local function ChargeState(id)
     return charge, charge and (IsSecret(info.isActive) or info.isActive == true)
 end
 
+local FALLBACK_COLORS = {
+    ITEM_USABLE_COLOR = CreateColor(1, 1, 1, 1),
+    ITEM_NOT_ENOUGH_MANA_COLOR = CreateColor(0.5, 0.5, 1, 1),
+    ITEM_NOT_USABLE_COLOR = CreateColor(0.4, 0.4, 0.4, 1),
+}
+
+-- Runs after Blizzard's RefreshIconColor. Out of range, Blizzard writes the red tint
+-- and skips its usability branch, so recompute that branch here and hide the shadow.
+local function ClearRangeOverlay(frame)
+    local icon = frame.Icon
+    local id = frame.GetSpellID and frame:GetSpellID()
+    if not CDM.IsSafeNumber(id) then id = CDM:ResolveLiveCooldownSpell(frame) end
+    if icon and id then
+        local colors = CooldownViewerConstants or FALLBACK_COLORS
+        local usable, noPower = IsSpellUsable(id)
+        if IsSecret(usable) or IsSecret(noPower) then
+            if icon.SetVertexColorFromBoolean then
+                icon:SetVertexColorFromBoolean(usable, colors.ITEM_USABLE_COLOR, colors.ITEM_NOT_USABLE_COLOR)
+            end
+        elseif usable then
+            icon:SetVertexColor(colors.ITEM_USABLE_COLOR:GetRGBA())
+        elseif noPower then
+            icon:SetVertexColor(colors.ITEM_NOT_ENOUGH_MANA_COLOR:GetRGBA())
+        else
+            icon:SetVertexColor(colors.ITEM_NOT_USABLE_COLOR:GetRGBA())
+        end
+    end
+    if frame.OutOfRange then frame.OutOfRange:Hide() end
+end
+
 function CDM:ApplySpellAppearanceOverrides(frame, vName)
     if scannedProfile ~= self.db or scannedSpec ~= self:GetCurrentSpecID() then self:ScanSpellOverrideFeatures() end
-    if not gates.gcd then return end
+    if not (gates.gcd or gates.range) then return end
     local fd = GetFrameData(frame)
     if vName then fd.spellOverrideViewer = vName end
     if fd.spellOverrideViewer ~= VIEWERS.ESSENTIAL and fd.spellOverrideViewer ~= VIEWERS.UTILITY then return end
@@ -84,22 +116,28 @@ function CDM:ApplySpellAppearanceOverrides(frame, vName)
     end
     state.busy = true
     local entry = self:ResolveCooldownSpellOverride(frame)
-    local hide = false
-    local aura = CDM.IsAuraDisplayActive(frame) and fd.cdmAuraOverrideActive
-    if entry and entry.suppressGCD and not aura then
-        local id = self:ResolveLiveCooldownSpell(frame)
-        local _, recharging = ChargeState(id)
-        if not recharging then
-            local info = id and GetSpellCooldown(id)
-            hide = info and not IsSecret(info.isOnGCD) and info.isOnGCD == true
+    if gates.gcd then
+        local hide = false
+        local aura = CDM.IsAuraDisplayActive(frame) and fd.cdmAuraOverrideActive
+        if entry and entry.suppressGCD and not aura then
+            local id = self:ResolveLiveCooldownSpell(frame)
+            local _, recharging = ChargeState(id)
+            if not recharging then
+                local info = id and GetSpellCooldown(id)
+                hide = info and not IsSecret(info.isOnGCD) and info.isOnGCD == true
+            end
+        end
+        if hide then
+            cd:SetDrawSwipe(false)
+            state.drawManaged = true
+        elseif state.drawManaged then
+            cd:SetDrawSwipe(state.draw)
+            state.drawManaged = nil
         end
     end
-    if hide then
-        cd:SetDrawSwipe(false)
-        state.drawManaged = true
-    elseif state.drawManaged then
-        cd:SetDrawSwipe(state.draw)
-        state.drawManaged = nil
+    local outOfRange = frame.spellOutOfRange
+    if entry and entry.ignoreRange and not IsSecret(outOfRange) and outOfRange == true then
+        ClearRangeOverlay(frame)
     end
     state.busy = false
 end

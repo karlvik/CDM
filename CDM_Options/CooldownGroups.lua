@@ -922,7 +922,7 @@ local function CreateCooldownGroupsPanel(subPage, page)
             local suppressChecked = customTrinketSlot
                 and (not auraOv or auraOv.suppressGCD ~= false)
                 or (auraOv and auraOv.suppressGCD == true)
-            local suppressGCD = UI.CreateModernCheckbox(rc, L["Suppress GCD"],
+            local suppressGCD = UI.CreateModernCheckbox(rc, L["Ignore GCD"],
                 suppressChecked, function(checked)
                     local ov = EnsureCooldownOverride()
                     if not ov then return end
@@ -932,6 +932,19 @@ local function CreateCooldownGroupsPanel(subPage, page)
                 end)
             suppressGCD:SetPoint("TOPLEFT", 0, yOff)
             yOff = yOff - 36
+
+            -- Trinket slots are CDM frames without Blizzard's range tint.
+            if not customTrinketSlot then
+                local ignoreRange = UI.CreateModernCheckbox(rc, L["Ignore range overlay"],
+                    auraOv and auraOv.ignoreRange == true, function(checked)
+                        local ov = EnsureCooldownOverride()
+                        if not ov then return end
+                        ov.ignoreRange = checked or nil
+                        SaveAndRefresh()
+                    end)
+                ignoreRange:SetPoint("TOPLEFT", 0, yOff)
+                yOff = yOff - 36
+            end
 
             if currentSpecID == playerSpecID then
                 local replacementLabel = rc:CreateFontString(nil, "OVERLAY", "CDM_Font14")

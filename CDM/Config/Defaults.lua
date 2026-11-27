@@ -395,7 +395,6 @@ CDM.defaults = {
     hideIconOverlayTexture = true,
     swipeColor = { r = 0, g = 0, b = 0, a = 0.6 },
     hideGCDSwipe = false,
-    desaturateOutOfResources = false,
 
     -- Glow Settings
     glowType = "pixel",
