@@ -27,7 +27,7 @@ local function BuffActive(frame)
 end
 
 local function Sync(route)
-    if route.busy then return end
+    if route.busy or not CDM.CanAccessViewerObject(route.source) then return end
     local entry = CDM:ResolveCooldownSpellOverride(route.target)
     local _, relativeTo = route.source:GetPoint(1)
     local active = entry and entry.replaceBuffSpellID == route.spellID
@@ -57,7 +57,7 @@ function CDM:GetBuffReplacementOptions()
     local options = { { value = 0, label = self.L["None"] } }
     local viewer = _G[VIEWERS.BUFF]
     if not viewer or not viewer.itemFramePool then return options end
-    for frame in viewer.itemFramePool:EnumerateActive() do
+    for frame in CDM.EnumerateViewerFrames(viewer) do
         if Available(frame) then
             local id = CDM.GetBaseSpellID(frame)
             local cooldownID = frame.cooldownID
@@ -125,6 +125,9 @@ function CDM:PrepareBuffReplacements()
         for _, route in ipairs(routes) do Sync(route) end
         return
     end
+    for _, route in ipairs(routes) do
+        if not CDM.CanAccessViewerObject(route.source) then return end
+    end
     rebuilding = true
     for _, route in ipairs(routes) do Restore(route) end
     wipe(routes)
@@ -134,7 +137,7 @@ function CDM:PrepareBuffReplacements()
     for _, name in ipairs({ VIEWERS.ESSENTIAL, VIEWERS.UTILITY }) do
         local cooldownViewer = _G[name]
         if cooldownViewer and cooldownViewer.itemFramePool then
-            for target in cooldownViewer.itemFramePool:EnumerateActive() do
+            for target in CDM.EnumerateViewerFrames(cooldownViewer) do
                 local entry = self:ResolveCooldownSpellOverride(target)
                 if entry and CDM.IsSafeNumber(entry.replaceBuffSpellID) then
                     targets[#targets + 1] = { frame = target, entry = entry }
@@ -154,7 +157,7 @@ function CDM:PrepareBuffReplacements()
     table.sort(targets, function(a, b) return (a.frame.cooldownID or 0) < (b.frame.cooldownID or 0) end)
     for _, candidate in ipairs(targets) do
         local target, entry = candidate.frame, candidate.entry
-        for source in viewer.itemFramePool:EnumerateActive() do
+        for source in CDM.EnumerateViewerFrames(viewer) do
             if not bySource[source] and Available(source) and Matches(source, entry.replaceBuffSpellID, entry.replaceBuffCooldownID) then
                 local route = { source = source, target = target, spellID = entry.replaceBuffSpellID,
                     cooldownID = entry.replaceBuffCooldownID, alpha = target:GetAlpha(), sourceAlpha = source:GetAlpha() }
@@ -202,7 +205,7 @@ function CDM:RefreshBuffReplacementSlots()
     if not self.spellOverrideGates.replacement then return end
     local specID = self:GetCurrentSpecID()
     for _, route in ipairs(routes) do
-        if not InCombatLockdown() then
+        if not InCombatLockdown() and CDM.CanAccessViewerObject(route.source) then
             local source = route.source
             -- Replacement sources skip the regular buff layout/style pass.
             self:RestoreCooldownTextIfHidden(source)

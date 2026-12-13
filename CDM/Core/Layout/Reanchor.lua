@@ -207,7 +207,7 @@ local function CollectFramesForReanchor(activeViewer, activeVName, inEditMode)
     end
 
     local hiddenBuffSet = CDM.resourcesHiddenBuffSet
-    for frame in activeViewer.itemFramePool:EnumerateActive() do
+    for frame in CDM.EnumerateViewerFrames(activeViewer) do
         if activeVName == VIEWERS.BUFF then
             if inEditMode or IsBuffFrameIncluded(frame) then
                 local spellID = ResolveBaseSpellID(frame)
@@ -377,7 +377,7 @@ local function CollectCrossViewerGroupFrames(activeVName, inEditMode)
     local oppositeViewer = _G[oppositeVName]
     if not oppositeViewer or not oppositeViewer.itemFramePool then return end
 
-    for frame in oppositeViewer.itemFramePool:EnumerateActive() do
+    for frame in CDM.EnumerateViewerFrames(oppositeViewer) do
         if frame:IsShown() or inEditMode or frame.cooldownInfo then
             local cdGroupIdx = CheckCdGroupMatch and CheckCdGroupMatch(frame)
             if cdGroupIdx then
@@ -428,7 +428,7 @@ local function RepositionBuffFrames(viewer)
     table_wipe(tempRepositionBuff)
     for _, t in pairs(tempRepositionGroups) do table_wipe(t) end
 
-    for frame in viewer.itemFramePool:EnumerateActive() do
+    for frame in CDM.EnumerateViewerFrames(viewer) do
         local isCooldownBuff = CDM.IsCooldownBuffFrame and CDM.IsCooldownBuffFrame(frame)
         if IsBuffFrameIncluded(frame) and not isCooldownBuff
             and not (CDM.IsBuffSlotReplacement and CDM:IsBuffSlotReplacement(frame)) then
@@ -493,6 +493,9 @@ function CDM:RepositionBuffViewer(viewer)
     if not viewer then return false end
     local vName = viewer.GetName and viewer:GetName()
     if not vName then return false end
+    if (vName == VIEWERS.BUFF or vName == VIEWERS.BUFF_BAR) and not CDM.CanReadNativeViewer(viewer) then
+        return false
+    end
 
     if self.pendingSpecChange then
         return false
@@ -539,6 +542,7 @@ local function RunReanchor()
     local inEditMode = activeSelf.isEditModeActive or (editModeFrame and editModeFrame:IsShown())
 
     ResetReanchorTempTables()
+    if CDM.useCooldownMirrors then CDM.SyncCooldownMirrors(activeViewer) end
     CollectFramesForReanchor(activeViewer, activeVName, inEditMode)
 
     if activeVName == VIEWERS.ESSENTIAL then
@@ -593,6 +597,7 @@ local function RunReanchor()
     elseif activeVName == VIEWERS.BUFF_BAR then
         activeSelf:PositionBuffBarFrames(activeViewer, activeVName)
     end
+    if CDM.useCooldownMirrors then CDM.PaintCooldownMirrors(activeViewer) end
     if activeSelf.RefreshBuffReplacementSlots then activeSelf:RefreshBuffReplacementSlots() end
 end
 
@@ -600,6 +605,9 @@ function CDM:ForceReanchor(viewer)
     if not viewer then return false end
     local vName = viewer.GetName and viewer:GetName()
     if not vName then return false end
+    if (vName == VIEWERS.BUFF or vName == VIEWERS.BUFF_BAR) and not CDM.CanReadNativeViewer(viewer) then
+        return false
+    end
 
     if self.pendingSpecChange then
         return false

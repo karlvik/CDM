@@ -124,7 +124,7 @@ local function CreateBuffGroupsPanel(page)
         end
 
         local GetFrameData = API.GetFrameData or CDM.GetFrameData
-        for frame in buffViewer.itemFramePool:EnumerateActive() do
+        for frame in API.EnumerateViewerFrames(buffViewer) do
             local matchType = API.GetBuffRegistryMatch and API:GetBuffRegistryMatch(frame) or nil
             if not matchType then
                 local displayID
@@ -508,7 +508,7 @@ local function CreateBuffGroupsPanel(page)
         local GetFrameData = API.GetFrameData or CDM.GetFrameData
         local viewer = _G[CDM_C.VIEWERS.BUFF]
         if viewer and viewer.itemFramePool then
-            for frame in viewer.itemFramePool:EnumerateActive() do
+            for frame in API.EnumerateViewerFrames(viewer) do
                 local activeID
                 local fd = GetFrameData and GetFrameData(frame)
                 activeID = fd and fd.buffCategorySpellID

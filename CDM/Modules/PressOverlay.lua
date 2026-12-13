@@ -80,7 +80,7 @@ local function RebuildBindingMapIfStale()
     for _, vName in ipairs(VIEWER_NAMES) do
         local viewer = _G[vName]
         if viewer and viewer.itemFramePool then
-            for frame in viewer.itemFramePool:EnumerateActive() do
+            for frame in CDM.EnumerateViewerFrames(viewer) do
                 local baseID = GetBaseSpellID(frame)
                 if baseID then
                     if not bindingMap[baseID] then
@@ -287,7 +287,7 @@ pollFrame:SetScript("OnUpdate", function(_, dt)
     for _, vName in ipairs(VIEWER_NAMES) do
         local viewer = _G[vName]
         if viewer and viewer.itemFramePool then
-            for frame in viewer.itemFramePool:EnumerateActive() do
+            for frame in CDM.EnumerateViewerFrames(viewer) do
                 local pressed = false
                 local baseID = GetBaseSpellID(frame)
                 if baseID then

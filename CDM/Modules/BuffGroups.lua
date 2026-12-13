@@ -146,7 +146,7 @@ local function BuildActiveSpellSet()
     table_wipe(scratchActiveSet)
     local buffViewer = _G[CDM_C.VIEWERS.BUFF]
     if buffViewer and buffViewer.itemFramePool then
-        for frame in buffViewer.itemFramePool:EnumerateActive() do
+        for frame in CDM.EnumerateViewerFrames(buffViewer) do
             MarkSafe(scratchActiveSet, frame.GetSpellID and frame:GetSpellID())
             local fd = GetFrameData(frame)
             local catID = fd and fd.buffCategorySpellID
@@ -416,7 +416,9 @@ function CDM:ApplyBuffCustomText(frame, ov)
         frameData.buffCustomText = text
         if frame.OnCooldownIDSet then
             -- A pooled frame must not keep the previous buff's label while awaiting layout.
-            hooksecurefunc(frame, "OnCooldownIDSet", function() text:Hide() end)
+            hooksecurefunc(frame, "OnCooldownIDSet", function()
+                if CDM.CanAccessViewerObject(frame) then text:Hide() end
+            end)
         end
     end
 
@@ -430,6 +432,7 @@ end
 
 -- Re-assert entry point for the per-frame RefreshSpellTexture hook.
 local function ReassertCustomIcon(frame)
+    if not CDM.CanAccessViewerObject(frame) then return end
     if not CDM.buffCustomIconsInUse then return end
     local frameData = GetFrameData(frame)
     if not frameData then return end
@@ -833,7 +836,7 @@ function CDM:ApplyGroupStyleOverrides()
 
     local specID = self.GetCurrentSpecID and self:GetCurrentSpecID() or nil
 
-    for frame in viewer.itemFramePool:EnumerateActive() do
+    for frame in CDM.EnumerateViewerFrames(viewer) do
         local fd = GetFrameData(frame)
         local spellID = fd.buffCategorySpellID
         if spellID then
@@ -1154,6 +1157,7 @@ local function SyncPromotedDebuffBorder(frame, frameData)
     if frameData.cdmPromotedDebuffBorderHooked then return end
     frameData.cdmPromotedDebuffBorderHooked = true
     hooksecurefunc(frame.DebuffBorder, "Show", function()
+        if not CDM.CanAccessViewerObject(frame) then return end
         local currentData = GetFrameData(frame)
         if currentData.cdmCooldownBuffSpellID and CDM.ApplyBuffVisualState then
             CDM:ApplyBuffVisualState(frame)
@@ -1180,6 +1184,7 @@ local function IsPromotedPreviewActive()
 end
 
 local function SyncPromotedBuffPlaceholder(frame)
+    if not CDM.CanAccessViewerObject(frame) then return end
     local placeholder = promotedBuffPlaceholders[frame]
     if not placeholder then return end
 

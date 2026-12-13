@@ -11,6 +11,7 @@ local math_floor = math.floor
 local math_max = math.max
 local math_min = math.min
 local canaccessvalue = canaccessvalue
+local issecretvalue = issecretvalue
 local UnitPower = UnitPower
 local UnitPowerMax = UnitPowerMax
 local UnitStagger = UnitStagger
@@ -485,7 +486,8 @@ local function ClearIgnorePainState()
 end
 
 local function OnIgnorePainSetText(frame, value)
-    if ignorePainFrame ~= frame then return end
+    if ignorePainFrame ~= frame or not CDM.CanAccessViewerObject(frame) then return end
+    if CDM.useCooldownMirrors and issecretvalue(value) then return end
     local bar = CDM.resourceBars[CUSTOM_POWER_TYPES.IgnorePain]
     if not bar or not bar:IsShown() then return end
     if type(value) ~= "number" then
@@ -532,7 +534,7 @@ local function ScanForIgnorePainFrame()
     if not viewer or not viewer.itemFramePool then return end
 
     local GetBaseSpellID = CDM.GetBaseSpellID
-    for frame in viewer.itemFramePool:EnumerateActive() do
+    for frame in CDM.EnumerateViewerFrames(viewer) do
         local baseID = GetBaseSpellID(frame)
         if baseID then
             CDM:NotifyBuffFrameSpellID(frame, baseID)
@@ -947,11 +949,13 @@ local function UpdateMageChargeBar(bar, barKey)
     SetStatusBarColorIfChanged(bar, readyColor)
     SetStatusBarColorIfChanged(recharge, rechargingColor)
 
-    -- Straight through to the engine. currentCharges may be a secret value in
-    -- combat; SetValue renders it correctly, and inspecting it here is exactly
-    -- what would break the bar.
+    -- 12.2 permits secret quantities, but not untagged charge counts.
     bar:SetMinMaxValues(0, max)
-    bar:SetValue(chargeInfo.currentCharges)
+    if CDM.useCooldownMirrors and issecretvalue(chargeInfo.currentCharges) then
+        bar:SetValue(0)
+    else
+        bar:SetValue(chargeInfo.currentCharges)
+    end
 
     recharge._cdmMageSpellID = def.spellID
     recharge._cdmTimerHolder = bar.mageTimerHolder

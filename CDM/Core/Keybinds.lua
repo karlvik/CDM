@@ -339,7 +339,7 @@ local function HideAllKeybindContainers()
     for _, vName in ipairs(viewers) do
         local viewer = _G[vName]
         if viewer and viewer.itemFramePool then
-            for frame in viewer.itemFramePool:EnumerateActive() do
+            for frame in CDM.EnumerateViewerFrames(viewer) do
                 local frameData = GetFrameData(frame)
                 if frameData and frameData.cdmKeybindContainer then
                     frameData.cdmKeybindContainer:Hide()

@@ -230,7 +230,7 @@ local function AssignFramesToConfigs(bars)
     wipe(frameScratch)
     wipe(frameSID)
     local n = 0
-    for frame in pool:EnumerateActive() do
+    for frame in CDM.EnumerateViewerFrames(viewer) do
         n = n + 1
         frameScratch[n] = frame
         frameSID[frame] = GetCanonicalSID(frame)
@@ -317,7 +317,7 @@ function CDM.GetBuffBarTimerMirroredFrames()
     end
     -- Restore anything we hid last pass that is no longer mirrored.
     for frame in pairs(prevMirrored) do
-        if not mirroredFrames[frame] then
+        if not mirroredFrames[frame] and CDM.CanAccessViewerObject(frame) then
             if frame.SetAlpha then frame:SetAlpha(1) end
             prevMirrored[frame] = nil
         end
@@ -337,7 +337,7 @@ function CDM.GetBuffBarTrackedSpells()
     if not viewer or not viewer.itemFramePool then return result end
 
     local seen = {}
-    for frame in viewer.itemFramePool:EnumerateActive() do
+    for frame in CDM.EnumerateViewerFrames(viewer) do
         if frame:IsShown() or frame.cooldownInfo then
             local sid = GetCanonicalSID(frame)
             if sid and not seen[sid] then
@@ -730,8 +730,11 @@ end
 -- combat. While _engineOwnsTimer is set, the engine's FS is the visible one and
 -- the tick only hides its own.
 local function MirrorFill(sb, blizzBar)
-    sb:SetMinMaxValues(blizzBar:GetMinMaxValues())
-    sb:SetValue(blizzBar:GetValue())
+    local lo, hi = blizzBar:GetMinMaxValues()
+    local value = blizzBar:GetValue()
+    if CDM.useCooldownMirrors and (IsSecret(lo) or IsSecret(hi) or IsSecret(value)) then return end
+    sb:SetMinMaxValues(lo, hi)
+    sb:SetValue(value)
 end
 
 -- Stack-bar scaffolding
@@ -1075,6 +1078,7 @@ local function ReadStackCount(bar, cfg, blzChild, fbAura, isActive)
     end
 
     local apps = auraData.applications
+    if CDM.useCooldownMirrors and IsSecret(apps) then return true, nil, true end
     -- Blizzard OMITS applications entirely at a single stack. Without this
     -- every one-stack aura would render as an empty bar.
     if apps == nil then return true, 1, false end
@@ -1320,6 +1324,7 @@ local function Tick()
         local bar = barFrames[i]
         if bar then
             local blzChild = map[cfg]
+            if blzChild and not CDM.CanAccessViewerObject(blzChild) then blzChild = nil end
 
             -- IsActive(), not IsShown(): items stay shown while inactive unless
             -- Blizzard's "Hide When Inactive" is on. pcall'd -- an unprotected

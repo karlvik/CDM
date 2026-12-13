@@ -143,7 +143,7 @@ end
 local function HideBlizzardGlow(frame)
     if not frame then return end
     local alert = frame.SpellActivationAlert
-    if not alert then return end
+    if not alert or not CDM.CanAccessViewerObject(alert) then return end
     alert:SetAlpha(0)
     alert:Hide()
 end
@@ -376,6 +376,7 @@ local function ShowCustomGlow(frame, overrideColor, overrideType)
         if not rendererKey and not frameData.cdmNativeGlowHideHooked then
             frameData.cdmNativeGlowHideHooked = true
             frame:HookScript("OnHide", function(self)
+                if not CDM.CanAccessViewerObject(self) then return end
                 local style = GetFrameData(self).cdmGlowType
                 if style == "gcd" or style == "shape" then
                     HideCustomGlow(self)
@@ -508,6 +509,7 @@ local function EnsureBuffGlowTargetHooks(frame)
     buffHookedFrames[frame] = true
 
     frame:HookScript("OnShow", function(self)
+        if not CDM.CanAccessViewerObject(self) then return end
         local frameData = GetFrameData(self)
         if frameData.stackGlow and frameData.stackGlow.threshold then
             RefreshStackGlows(self)
@@ -538,6 +540,7 @@ local function EnsureBuffGlowTargetHooks(frame)
     end)
 
     frame:HookScript("OnSizeChanged", function(self)
+        if not CDM.CanAccessViewerObject(self) then return end
         local frameData = GetFrameData(self)
         local host = frameData.cdmBuffGlowHost
         if host and frameData.cdmBuffGlowWanted then
@@ -549,13 +552,14 @@ local function EnsureBuffGlowTargetHooks(frame)
     end)
 
     frame:HookScript("OnHide", function(self)
+        if not CDM.CanAccessViewerObject(self) then return end
         local state = GetFrameData(self).stackGlow
         if state then StopStackGlow(state) end
     end)
 end
 
 function Glow:RequestBuffGlow(frame, enabled, overrideColor, sourceID, overrideType)
-    if not frame or not LCG then return end
+    if not frame or not LCG or not CDM.CanAccessViewerObject(frame) then return end
 
     local frameData = GetFrameData(frame)
 
@@ -748,6 +752,7 @@ local function IsStackBuffActive(frame)
 end
 
 FeedStackGlow = function(frame)
+    if not CDM.CanAccessViewerObject(frame) then return end
     local frameData = GetFrameData(frame)
     local state = frameData.stackGlow
     if not state or not state.threshold then return end
@@ -783,6 +788,10 @@ FeedStackGlow = function(frame)
             state.gate.bar:SetValue(applications)
             if state.operator == "eq" then state.gate2.bar:SetValue(applications) end
         end
+    elseif CDM.useCooldownMirrors then
+        -- 12.2 application counts are not tagged Quantity.
+        StopStackGlow(state)
+        return
     else
         -- Secret counts only flow into native setters, never Lua comparisons.
         state.gate.bar:SetValue(applications)
@@ -793,6 +802,7 @@ FeedStackGlow = function(frame)
 end
 
 local function RefreshStackFrame(frame)
+    if not CDM.CanAccessViewerObject(frame) then return end
     local frameData = GetFrameData(frame)
     local specID = CDM:GetCurrentSpecID()
     local enabled, color, sourceID = CDM:ResolveBuffGlowState(frame, specID, frameData.buffCategorySpellID ~= nil)
@@ -836,7 +846,7 @@ function Glow:RefreshActiveGlows()
         local frame = activeGlowSnapshot[i]
         activeGlowSnapshot[i] = nil
         local frameData = GetFrameData(frame)
-        if frameData.cdmGlowActive then
+        if frameData.cdmGlowActive and CDM.CanAccessViewerObject(frame) then
             if frameData.cdmSpellAlertGlow and CDM.GetCooldownGlowColorOverride then
                 frameData.cdmGlowOverrideColor = CDM:GetCooldownGlowColorOverride(frame)
                 frameData.cdmGlowRequestedType = CDM:GetCooldownGlowTypeOverride(frame)
@@ -853,6 +863,18 @@ function Glow:RefreshActiveGlows()
     end
 end
 
+function CDM.RetireMirrorGlow(frame)
+    HideCustomGlow(frame)
+    Glow:RequestBuffGlow(frame, false)
+end
+
+local function AlertTarget(frame)
+    if not CDM.useCooldownMirrors then return frame end
+    if not frame then return end
+    -- Ignore unrelated action buttons and unbound pooled items.
+    return CDM.GetCooldownMirror(frame)
+end
+
 function Glow:HookAlertManager()
     if self.alertManagerHooked then return end
 
@@ -860,7 +882,8 @@ function Glow:HookAlertManager()
     if not alertManager then return end
 
     hooksecurefunc(alertManager, "ShowAlert", function(_, frame)
-        if not IsSupportedGlowFrame(frame) then return end
+        frame = AlertTarget(frame)
+        if not frame or not IsSupportedGlowFrame(frame) then return end
 
         pendingHideFrames[frame] = nil
 
@@ -884,7 +907,8 @@ function Glow:HookAlertManager()
     end)
 
     hooksecurefunc(alertManager, "HideAlert", function(_, frame)
-        if not IsSupportedGlowFrame(frame) then return end
+        frame = AlertTarget(frame)
+        if not frame or not IsSupportedGlowFrame(frame) then return end
 
         HideBlizzardGlow(frame)
 

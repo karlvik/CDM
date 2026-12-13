@@ -222,7 +222,7 @@ end
 local function CountPopulatedFrames(viewer)
     if not viewer or not viewer.itemFramePool then return 0, 0 end
     local total, populated = 0, 0
-    for frame in viewer.itemFramePool:EnumerateActive() do
+    for frame in CDM.EnumerateViewerFrames(viewer) do
         if frame:IsShown() then
             total = total + 1
             if frame.cooldownID then
@@ -391,7 +391,7 @@ local function ComputeUtilityVisibleCount()
     local utilityCount = 0
     local viewer = _G[VIEWERS.UTILITY]
     if viewer and viewer.itemFramePool then
-        for frame in viewer.itemFramePool:EnumerateActive() do
+        for frame in CDM.EnumerateViewerFrames(viewer) do
             if frame:IsShown() then
                 local spellID = ResolveBaseSpellID(frame)
                 if spellID or frame.cooldownInfo then
@@ -620,9 +620,12 @@ function CDM:UpdateBuffContainerPosition()
 end
 
 function CDM:ReanchorContainer(vName)
-    if InCombatLockdown() then return end
     local container = self.anchorContainers and self.anchorContainers[vName]
     if not container then return end
+    if InCombatLockdown() and (not CDM.useCooldownMirrors or container:IsProtected()) then
+        self.combatDirtyViewers[vName] = true
+        return
+    end
 
     if vName == VIEWERS.ESSENTIAL then
         local savedPos = GetPositionSettings(VIEWERS.ESSENTIAL, "Default")
@@ -916,7 +919,7 @@ local function PlaceIconTopLeft(frame, container, x, y, viewer)
         CDM.combatDirtyViewers[VIEWERS.ESSENTIAL] = true
         return
     end
-    if viewer and frame:GetParent() ~= viewer and not fd.cdmCooldownBuffSpellID then
+    if viewer and not fd.cdmCooldownMirror and frame:GetParent() ~= viewer and not fd.cdmCooldownBuffSpellID then
         frame:SetParent(UIParent)
     end
     SetCdmAnchor(fd, "TOPLEFT", container, "TOPLEFT", x, y)
@@ -1225,7 +1228,7 @@ function CDM:PositionEssentialOrUtilityIcons(icons, viewer, vName)
         )
     end
 
-    local inCombat = InCombatLockdown()
+    local inCombat = InCombatLockdown() and (not CDM.useCooldownMirrors or container:IsProtected())
     local gap = Snap(spacing or 0)
 
     if useMeasuredHorizontalLayout and scratchPlacementsCount > 0 then
@@ -1319,6 +1322,10 @@ function CDM:PositionEssentialOrUtilityIcons(icons, viewer, vName)
         end
     end
 
+    if CDM.useCooldownMirrors then
+        if inCombat then CDM.combatDirtyViewers[vName] = true end
+        return
+    end
     if not inCombat then
         local viewerFrame = _G[vName]
         if viewerFrame then
@@ -1381,7 +1388,7 @@ local function CalculateEssentialRow1Width()
     local viewer = _G[VIEWERS.ESSENTIAL]
     if viewer and viewer.itemFramePool then
         local activeCount = 0
-        for frame in viewer.itemFramePool:EnumerateActive() do
+        for frame in CDM.EnumerateViewerFrames(viewer) do
             if frame:IsShown() then
                 local spellID = ResolveBaseSpellID(frame)
                 if spellID or frame.cooldownInfo then
@@ -1459,7 +1466,7 @@ function CDM:PositionBuffBarFrames(viewer, vName)
 
     table_wipe(tempBars)
     local bars = tempBars
-    for frame in viewer.itemFramePool:EnumerateActive() do
+    for frame in CDM.EnumerateViewerFrames(viewer) do
         if mirrored and mirrored[frame] then
             frame:SetAlpha(0)
         elseif frame:IsShown() then

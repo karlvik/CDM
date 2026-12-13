@@ -606,7 +606,7 @@ local function RefreshStateGlowForAllFrames()
     for _, vName in ipairs(STATE_GLOW_VIEWERS) do
         local viewer = _G[vName]
         if viewer and viewer.itemFramePool then
-            for frame in viewer.itemFramePool:EnumerateActive() do
+            for frame in CDM.EnumerateViewerFrames(viewer) do
                 local cdID = frame.cooldownID
                 if cdID and set[cdID] then
                     SyncStateGlow(frame, GetFrameData(frame), map[cdID], GetCastSpellID(frame))
@@ -723,6 +723,7 @@ local function EnsureFrameHooks(frame, frameData, hookType)
     if (hookType == "buff" or hookType == "bar") and frame.DebuffBorder and not frameData.debuffBorderHooked then
         frameData.debuffBorderHooked = true
         hooksecurefunc(frame.DebuffBorder, "Show", function(self)
+            if not CDM.CanAccessViewerObject(self) then return end
             if styleCache.hideDebuffBorder and not frameData.isProcessingBuffOverride then
                 self:Hide()
             end
@@ -732,6 +733,7 @@ local function EnsureFrameHooks(frame, frameData, hookType)
     if (hookType == "cooldown" or hookType == "bar") and frame.CooldownFlash and not frameData.cooldownFlashHooked then
         frameData.cooldownFlashHooked = true
         hooksecurefunc(frame.CooldownFlash, "Show", function(self)
+            if not CDM.CanAccessViewerObject(self) then return end
             if styleCache.hideCooldownBling then
                 self:Hide()
                 if self.FlashAnim then
@@ -745,6 +747,7 @@ local function EnsureFrameHooks(frame, frameData, hookType)
         frameData.pandemicHooked = true
         CDM.PandemicGlow:HookFrame(frame)
         hooksecurefunc(frame, "ShowPandemicStateFrame", function(self)
+            if not CDM.CanAccessViewerObject(self) then return end
             local selfData = GetFrameData(self)
             if styleCache.hidePandemicIndicator and self.PandemicIcon and not selfData.isProcessingBuffOverride then
                 self.PandemicIcon:Hide()
@@ -753,6 +756,7 @@ local function EnsureFrameHooks(frame, frameData, hookType)
             CDM.PandemicGlow:SetState(self, true)
         end)
         hooksecurefunc(frame, "HidePandemicStateFrame", function(self)
+            if not CDM.CanAccessViewerObject(self) then return end
             CDM.PandemicGlow:SetState(self, false)
             local fd = GetFrameData(self)
             if not fd.cdmPandemicActive then return end
@@ -923,7 +927,7 @@ function CDM:ApplyStyle(frame, vName, forceUpdate)
         frame:SetSize(iconWidth, iconHeight)
 
         local glow = frame.SpellActivationAlert
-        if glow then
+        if glow and CDM.CanAccessViewerObject(glow) then
             glow:SetFrameLevel(frame:GetFrameLevel() + 5)
             if CDM.Glow and CDM.Glow.HideBlizzardGlow then
                 CDM.Glow:HideBlizzardGlow(frame)
@@ -1210,6 +1214,7 @@ function CDM:ApplyStyle(frame, vName, forceUpdate)
             if iconTex and not frameData.cdmDesatHooked then
                 frameData.cdmDesatHooked = true
                 hooksecurefunc(iconTex, "SetDesaturated", function()
+                    if not CDM.CanAccessViewerObject(frame) then return end
                     local fd = GetFrameData(frame)
                     if fd.isProcessingOverride then return end
 
@@ -1281,7 +1286,7 @@ function CDM:ApplyStyle(frame, vName, forceUpdate)
                 if cd.SetCooldownFromDurationObject then
                     hooksecurefunc(cd, "SetCooldownFromDurationObject", function(self)
                         local fd = GetFrameData(frame)
-                        if fd.cdmInternalWrite then return end
+                        if fd.cdmInternalWrite or not CDM.CanAccessViewerObject(frame) then return end
                         local entry = FindAuraOverlayEntry(frame)
                         if entry and entry.auraOverlay then
                             ReapplyOverlay(self, fd, entry)
@@ -1291,7 +1296,7 @@ function CDM:ApplyStyle(frame, vName, forceUpdate)
 
                 hooksecurefunc(cd, "SetCooldown", function(self)
                     local fd = GetFrameData(frame)
-                    if fd.cdmInternalWrite then return end
+                    if fd.cdmInternalWrite or not CDM.CanAccessViewerObject(frame) then return end
 
                     local entry = FindAuraOverlayEntry(frame)
                     if entry and entry.auraOverlay then
@@ -1354,7 +1359,7 @@ function CDM:ApplyStyle(frame, vName, forceUpdate)
 
                 hooksecurefunc(cd, "Clear", function(self)
                     local fd = GetFrameData(frame)
-                    if fd.cdmInternalWrite then return end
+                    if fd.cdmInternalWrite or not CDM.CanAccessViewerObject(frame) then return end
 
                     local entry = FindAuraOverlayEntry(frame)
                     if entry and entry.auraOverlay then return end
@@ -1462,7 +1467,7 @@ function CDM:RefreshViewerKeybindText()
     for _, vName in ipairs(viewers) do
         local viewer = _G[vName]
         if viewer and viewer.itemFramePool then
-            for frame in viewer.itemFramePool:EnumerateActive() do
+            for frame in CDM.EnumerateViewerFrames(viewer) do
                 local frameData = GetFrameData(frame)
                 if frameData and frameData.cdmKeybindContainer then
                     RefreshKeybindForFrame(frame, frameData, KB, kbCacheVer, styleVersion)
@@ -1496,6 +1501,7 @@ local function InstallBuffBarVisibilityShowHook(frameData, hookKey, textElement,
 
     frameData[hookKey] = true
     hooksecurefunc(textElement, "Show", function(self)
+        if not CDM.CanAccessViewerObject(self) then return end
         if ShouldShowBuffBarElement(dbKey) then
             return
         end
@@ -1549,6 +1555,7 @@ function CDM:ApplyBarStyle(frame, vName, iconPositionOverride, frameWidthOverrid
                 if not frameData.cdmPipHooked then
                     frameData.cdmPipHooked = true
                     hooksecurefunc(bar.Pip, "Show", function(self)
+                        if not CDM.CanAccessViewerObject(self) then return end
                         self:Hide()
                         self:SetAlpha(0)
                     end)
@@ -1561,6 +1568,7 @@ function CDM:ApplyBarStyle(frame, vName, iconPositionOverride, frameWidthOverrid
     if not frameData.cdmBarContentHooked and frame.SetBarContent then
         frameData.cdmBarContentHooked = true
         hooksecurefunc(frame, "SetBarContent", function()
+            if not CDM.CanAccessViewerObject(frame) then return end
             local fd = GetFrameData(frame)
             if not fd then return end
             fd.cdmBarStyled = false
@@ -1818,7 +1826,7 @@ CDM:RegisterRefreshCallback("pandemicCDMStyle", function()
     for _, viewerName in ipairs(CDM_C.ALL_VIEWER_NAMES) do
         local viewer = _G[viewerName]
         if viewer and viewer.itemFramePool then
-            for itemFrame in viewer.itemFramePool:EnumerateActive() do
+            for itemFrame in CDM.EnumerateViewerFrames(viewer) do
                 local fd = GetFrameData(itemFrame)
                 if fd.cdmPandemicActive then
                     ClearPandemicCDMStyle(itemFrame, fd)

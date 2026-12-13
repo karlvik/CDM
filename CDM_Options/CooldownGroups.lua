@@ -246,7 +246,7 @@ local function CreateCooldownGroupsPanel(subPage, page)
         for _, vName in ipairs({ CDM_C.VIEWERS.ESSENTIAL, CDM_C.VIEWERS.UTILITY }) do
             local viewer = _G[vName]
             if viewer and viewer.itemFramePool then
-                for frame in viewer.itemFramePool:EnumerateActive() do
+                for frame in API.EnumerateViewerFrames(viewer) do
                     local id = frame.GetSpellID and frame:GetSpellID()
                     if IsSafeNumber(id) then active[id] = true end
                     if frame.cooldownInfo then
@@ -1461,7 +1461,7 @@ local function CreateCooldownGroupsPanel(subPage, page)
             local viewerOffset = vName == CDM_C.VIEWERS.UTILITY and 10000 or 0
             local viewer = _G[vName]
             if viewer and viewer.itemFramePool then
-                for frame in viewer.itemFramePool:EnumerateActive() do
+                for frame in API.EnumerateViewerFrames(viewer) do
                     if frame:IsShown() or frame.cooldownInfo then
                         local equipSlot = frame.cooldownInfo and frame.cooldownInfo.equipSlot
                         local displayID = frame.cooldownInfo
@@ -1730,7 +1730,7 @@ local function CreateCooldownGroupsPanel(subPage, page)
             local seenBuffs = {}
             local buffViewer = _G[CDM_C.VIEWERS.BUFF]
             if buffViewer and buffViewer.itemFramePool then
-                for frame in buffViewer.itemFramePool:EnumerateActive() do
+                for frame in API.EnumerateViewerFrames(buffViewer) do
                     local info = frame.GetCooldownInfo and frame:GetCooldownInfo() or frame.cooldownInfo
                     local spellID = info and CDM_C.ResolveViewerEntryIdentity(info)
                     if not IsSafeNumber(spellID) and API.GetPreferredBuffGroupSpellID then

@@ -119,7 +119,7 @@ local function InstallScaleLockHook(frame)
     if fd.cdmSetScaleHooked then return end
     fd.cdmSetScaleHooked = true
     hooksecurefunc(frame, "SetScale", function(self, scale)
-        if scale ~= 1 then
+        if CDM.CanAccessViewerObject(self) and not issecretvalue(scale) and scale ~= 1 then
             self:SetScale(1)
         end
     end)
@@ -127,14 +127,33 @@ local function InstallScaleLockHook(frame)
     frame:SetScale(1)
 end
 
+local nativeSetup = {}
+
+function CDM.RecoverNativeViewer(viewer)
+    local setup = nativeSetup[viewer]
+    if not setup then return end
+    for frame in CDM.EnumerateViewerFrames(viewer) do
+        if CDM.GetFrameData(frame).cdmPendingAcquire then setup(viewer, frame) end
+    end
+end
+
 function CDM:SetupViewer(vName)
     local v = _G[vName]
     if not v then return end
 
-    if v.OnAcquireItemFrame then
-        hooksecurefunc(v, "OnAcquireItemFrame", function(_, itemFrame)
-            InstallScaleLockHook(itemFrame)
+    local mirrored = CDM.useCooldownMirrors and CDM_C.VIEWERS_WITH_OVERRIDE[vName]
+    if mirrored then
+        CDM.SetupCooldownMirrors(v, vName)
+    elseif v.OnAcquireItemFrame then
+        local function SetupItem(_, itemFrame)
             local fd = CDM.GetFrameData(itemFrame)
+            if CDM.useCooldownMirrors and (not CDM.CanAccessViewerObject(itemFrame)
+                or (InCombatLockdown() and itemFrame:IsProtected())) then
+                fd.cdmPendingAcquire = true
+                return
+            end
+            fd.cdmPendingAcquire = nil
+            InstallScaleLockHook(itemFrame)
             if CDM.Glow then CDM.Glow:RetireBuffStackGlow(itemFrame) end
             if CDM.PandemicGlow then CDM.PandemicGlow:Reset(itemFrame) end
             fd.cdmAnchor = nil
@@ -159,6 +178,7 @@ function CDM:SetupViewer(vName)
             if vName ~= VIEWERS.BUFF_BAR and not fd.cdmSetPointHooked then
                 fd.cdmSetPointHooked = true
                 hooksecurefunc(itemFrame, "SetPoint", function(frame, point, relativeTo)
+                    if not CDM.CanAccessViewerObject(frame) then return end
                     local fd2 = CDM.GetFrameData(frame)
                     if not fd2 or not fd2.cdmAnchor then return end
                     local a = fd2.cdmAnchor
@@ -178,6 +198,7 @@ function CDM:SetupViewer(vName)
                 fd.cdmActiveStateHooked = true
                 local hookVName = vName
                 hooksecurefunc(itemFrame, "OnActiveStateChanged", function(frame)
+                    if not CDM.CanAccessViewerObject(frame) then return end
                     if hookVName == VIEWERS.BUFF then
                         CDM:RepositionBuffViewer(_G[hookVName])
                     else
@@ -189,6 +210,7 @@ function CDM:SetupViewer(vName)
             if vName == VIEWERS.BUFF and not fd.cdmShowHooked then
                 fd.cdmShowHooked = true
                 local function reHideIfResourceHidden(self)
+                    if not CDM.CanAccessViewerObject(self) then return end
                     local hiddenSet = CDM.resourcesHiddenBuffSet
                     if not hiddenSet or not next(hiddenSet) then return end
                     local id = CDM.GetBaseSpellID(self)
@@ -198,11 +220,17 @@ function CDM:SetupViewer(vName)
                 end
                 hooksecurefunc(itemFrame, "Show", reHideIfResourceHidden)
                 hooksecurefunc(itemFrame, "SetShown", function(self, shown)
-                    if shown then reHideIfResourceHidden(self) end
+                    if not issecretvalue(shown) and shown then reHideIfResourceHidden(self) end
                 end)
             end
-
-        end)
+        end
+        hooksecurefunc(v, "OnAcquireItemFrame", SetupItem)
+        if CDM.useCooldownMirrors then
+            nativeSetup[v] = SetupItem
+            if v.itemFramePool then
+                for item in v.itemFramePool:EnumerateActive() do SetupItem(v, item) end
+            end
+        end
     end
 
     if self.UpdateEditModeSelectionOverlay then
@@ -214,6 +242,11 @@ function CDM:SetupViewer(vName)
             self:UpdateEditModeSelectionOverlay(vName)
         end
     end)
+
+    if mirrored then
+        self:ForceReanchor(v)
+        return
+    end
 
     hooksecurefunc(v, "RefreshLayout", function()
         self:ForceReanchor(v)
@@ -243,8 +276,8 @@ function CDM:SetupViewer(vName)
         end)
     end
 
-    if v.itemFramePool then
-        for itemFrame in v.itemFramePool:EnumerateActive() do
+    if v.itemFramePool and not nativeSetup[v] then
+        for itemFrame in CDM.EnumerateViewerFrames(v) do
             InstallScaleLockHook(itemFrame)
         end
     end
@@ -271,6 +304,7 @@ end
 local function SetupMixinHooks()
     if CooldownViewerBuffIconItemMixin and CooldownViewerBuffIconItemMixin.OnCooldownIDSet then
         hooksecurefunc(CooldownViewerBuffIconItemMixin, "OnCooldownIDSet", function(frame)
+            if not CDM.CanAccessViewerObject(frame) then return end
             local baseID = CDM.GetBaseSpellID(frame)
             if baseID then
                 CDM:NotifyBuffFrameSpellID(frame, baseID)
@@ -432,7 +466,7 @@ local function ForceRestyleAll()
         if vName ~= VIEWERS.BUFF_BAR then
             local viewer = _G[vName]
             if viewer and viewer.itemFramePool then
-                for frame in viewer.itemFramePool:EnumerateActive() do
+                for frame in CDM.EnumerateViewerFrames(viewer) do
                     local isCooldownBuff = vName == VIEWERS.BUFF
                         and CDM.IsCooldownBuffFrame and CDM.IsCooldownBuffFrame(frame)
                     CDM:ApplyStyle(frame, isCooldownBuff and VIEWERS.ESSENTIAL or vName, true)

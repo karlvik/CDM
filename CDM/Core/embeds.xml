@@ -19,6 +19,7 @@
     <Script file="GlowAPI.lua"/>
     <Script file="Glow.lua"/>
     <Script file="InternalCallbacks.lua"/>
+    <Script file="CooldownMirrors.lua"/>
     <Script file="PandemicGlow.lua"/>
     <Script file="SpecChange.lua"/>
     <Script file="Keybinds.lua"/>

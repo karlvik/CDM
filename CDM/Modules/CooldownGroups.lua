@@ -282,7 +282,7 @@ function CDM.GetCooldownBuffInjectionFrames()
     if not (viewer and viewer.itemFramePool) then return nil end
 
     local count = 0
-    for frame in viewer.itemFramePool:EnumerateActive() do
+    for frame in CDM.EnumerateViewerFrames(viewer) do
         local selected = CDM.IsCooldownBuffFrame(frame)
         if selected and not CDM.CheckCdGroupMatch(frame) then
             count = count + 1
@@ -303,7 +303,7 @@ function CDM.CollectGroupedCooldownBuffFrames(buckets)
     local viewer = _G[VIEWERS.BUFF]
     if not (viewer and viewer.itemFramePool) then return end
 
-    for frame in viewer.itemFramePool:EnumerateActive() do
+    for frame in CDM.EnumerateViewerFrames(viewer) do
         local selected = CDM.IsCooldownBuffFrame(frame)
         local groupIndex = selected and CDM.CheckCdGroupMatch(frame)
         if groupIndex then

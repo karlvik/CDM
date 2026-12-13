@@ -242,6 +242,7 @@ local function CheckBinding(source)
 end
 
 Sync = function(record)
+    if not CDM.CanAccessViewerObject(record.frame) then return end
     local frame = record.frame
     local frameData = GetFrameData(frame)
     if frameData.cdmViewerName ~= CDM_C.VIEWERS.BUFF and not frameData.cdmCooldownBuffSpellID then
@@ -363,6 +364,7 @@ hooksecurefunc(CDM, "ApplyStyle", function(_, frame, viewerName)
         records[frame] = record
         if frame.OnCooldownIDSet then
             hooksecurefunc(frame, "OnCooldownIDSet", function()
+                if not CDM.CanAccessViewerObject(frame) then return end
                 local id = frame.cooldownID
                 if not UsableID(id) or record.cooldownID ~= id then Park(record) end
                 Queue(record)

@@ -87,6 +87,7 @@ local function SpellID(icon)
 end
 
 function Pandemic:Reset(icon)
+    if not CDM.CanAccessViewerObject(icon) then return end
     CDM.StopGlow(icon, "pandemic")
     local state = GetFrameData(icon).pandemicGlowState
     if state then
@@ -96,6 +97,7 @@ function Pandemic:Reset(icon)
 end
 
 function Pandemic:Update(icon)
+    if not CDM.CanAccessViewerObject(icon) then return end
     local data = GetFrameData(icon)
     local state = data.pandemicGlowState
     if not state or not state.active then return end
@@ -115,6 +117,7 @@ function Pandemic:Update(icon)
 end
 
 function Pandemic:SetState(icon, active)
+    if not CDM.CanAccessViewerObject(icon) then return end
     local data = GetFrameData(icon)
     local state = data.pandemicGlowState
     if not active or not icon:IsShown() then
