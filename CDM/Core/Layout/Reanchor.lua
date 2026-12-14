@@ -493,9 +493,6 @@ function CDM:RepositionBuffViewer(viewer)
     if not viewer then return false end
     local vName = viewer.GetName and viewer:GetName()
     if not vName then return false end
-    if (vName == VIEWERS.BUFF or vName == VIEWERS.BUFF_BAR) and not CDM.CanReadNativeViewer(viewer) then
-        return false
-    end
 
     if self.pendingSpecChange then
         return false
@@ -587,7 +584,7 @@ local function RunReanchor()
         PublishUngroupedAnchorFrames(VIEWERS.BUFF, tempBuff)
         local essentialViewer = _G[VIEWERS.ESSENTIAL]
         if essentialViewer then
-            if InCombatLockdown() then
+            if InCombatLockdown() and not CDM.useCooldownMirrors then
                 CDM.combatDirtyViewers[VIEWERS.ESSENTIAL] = true
             else
                 activeSelf:ForceReanchor(essentialViewer)
@@ -599,15 +596,13 @@ local function RunReanchor()
     end
     if CDM.useCooldownMirrors then CDM.PaintCooldownMirrors(activeViewer) end
     if activeSelf.RefreshBuffReplacementSlots then activeSelf:RefreshBuffReplacementSlots() end
+    if CDM.QueueAuraPositions then CDM.QueueAuraPositions() end
 end
 
 function CDM:ForceReanchor(viewer)
     if not viewer then return false end
     local vName = viewer.GetName and viewer:GetName()
     if not vName then return false end
-    if (vName == VIEWERS.BUFF or vName == VIEWERS.BUFF_BAR) and not CDM.CanReadNativeViewer(viewer) then
-        return false
-    end
 
     if self.pendingSpecChange then
         return false

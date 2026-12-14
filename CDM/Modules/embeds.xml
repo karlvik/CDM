@@ -20,5 +20,6 @@
     <Script file="BuffBarModel.lua"/>
     <Script file="BuffBarTimers.lua"/>
     <Script file="BuffBarDecimals.lua"/>
+    <Script file="AuraRenderer.lua"/>
 </Ui>
 

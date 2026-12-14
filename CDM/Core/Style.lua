@@ -413,6 +413,11 @@ local function GetCastSpellID(frame)
 end
 
 local function WriteOverrideDesat(frame, spellID, cdInfo)
+    local fd = GetFrameData(frame)
+    if fd.cdmCooldownMirror then
+        frame.Icon:SetDesaturation(fd.mirrorDesaturated and 1 or 0)
+        return
+    end
     local hasChargeSource = frame.HasVisualDataSource_Charges
         and frame:HasVisualDataSource_Charges() or false
     local desatValue = 0
@@ -454,7 +459,8 @@ local function ApplyAuraOverlayActive(frame, frameData, entry)
     frame.Cooldown:SetReverse(not entry.auraDefaultStyle)
     frame.Cooldown:SetAlpha(1)
     frameData.cdmInternalWrite = true
-    WriteLinkedAuraTime(frame, frame.Cooldown)
+    -- The mirror has already selected a duration object or an aura slot.
+    if not frameData.cdmCooldownMirror then WriteLinkedAuraTime(frame, frame.Cooldown) end
     frame.Cooldown:SetUseAuraDisplayTime(true)
     frame.Cooldown:SetDrawSwipe(true)
     frameData.cdmInternalWrite = false
@@ -643,19 +649,13 @@ function CDM:ApplyAuraOverride(frame, cachedEntry)
     frameData.cdmLastAuraActive = auraActive
 
     local cdInfo
-    if entry and entry.auraOverlay then
-        if auraActive then
-            ApplyAuraOverlayActive(frame, frameData, entry)
-        elseif entry.auraDesaturateInactive then
-            ApplyAuraOverlayInactive(frame, frameData)
-        else
-            ClearAuraOverlay(frame, frameData)
-            cdInfo = GetSpellCooldown(spellID)
-            WriteOverrideDesat(frame, spellID, cdInfo)
-        end
+    if entry and entry.auraOverlay and auraActive then
+        ApplyAuraOverlayActive(frame, frameData, entry)
+    elseif entry and entry.auraOverlay and entry.auraDesaturateInactive then
+        ApplyAuraOverlayInactive(frame, frameData)
     else
         ClearAuraOverlay(frame, frameData)
-        cdInfo = GetSpellCooldown(spellID)
+        if not frameData.cdmCooldownMirror then cdInfo = GetSpellCooldown(spellID) end
         WriteOverrideDesat(frame, spellID, cdInfo)
     end
 
@@ -1211,7 +1211,7 @@ function CDM:ApplyStyle(frame, vName, forceUpdate)
     if desc and desc.hasOverride then
         if fullUpdate then
             local iconTex = frame.Icon
-            if iconTex and not frameData.cdmDesatHooked then
+            if iconTex and not frameData.cdmCooldownMirror and not frameData.cdmDesatHooked then
                 frameData.cdmDesatHooked = true
                 hooksecurefunc(iconTex, "SetDesaturated", function()
                     if not CDM.CanAccessViewerObject(frame) then return end
@@ -1264,7 +1264,7 @@ function CDM:ApplyStyle(frame, vName, forceUpdate)
             end
 
             local cd = frame.Cooldown
-            if cd and not frameData.cdmCooldownHooked then
+            if cd and not frameData.cdmCooldownMirror and not frameData.cdmCooldownHooked then
                 frameData.cdmCooldownHooked = true
 
                 -- Blizzard rewrites the spell cooldown on every refresh; while the

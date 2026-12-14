@@ -10,7 +10,7 @@ local GetTime = GetTime
 local math_floor = math.floor
 local math_max = math.max
 local math_min = math.min
-local canaccessvalue = canaccessvalue
+local GetSpellCooldown = C_Spell.GetSpellCooldown
 local issecretvalue = issecretvalue
 local UnitPower = UnitPower
 local UnitPowerMax = UnitPowerMax
@@ -189,7 +189,9 @@ local function GetDevourerSoulValueMax()
     if inVoidMetamorphosis then
         max = DEVOURER_VOID_META_SOULS_MAX
     end
-    local current = inVoidMetamorphosis and devourerCollapsingStarStacks or devourerResourceStacks
+    local current = devourerResourceStacks
+    if inVoidMetamorphosis then current = devourerCollapsingStarStacks end
+    if issecretvalue(current) then return current, max, inVoidMetamorphosis end
     if current < 0 then
         current = 0
     elseif current > max then
@@ -232,6 +234,8 @@ local function CollectRuneData()
 
     for i = 1, 6 do
         local startTime, duration, runeIsReady = GetRuneCooldown(i)
+        if issecretvalue(startTime) or issecretvalue(duration) then startTime, duration = nil, nil end
+        if issecretvalue(runeIsReady) then runeIsReady = false end
         local remaining = 0
 
         if not runeIsReady and startTime and duration and duration > 0 then
@@ -310,19 +314,19 @@ local function UpdateStaggerBar()
     local stagger = UnitStagger("player")
     local maxHealth = UnitHealthMax("player")
 
-    if not stagger or not maxHealth or maxHealth == 0 then
+    if stagger == nil or maxHealth == nil or (IsSafeNumber(maxHealth) and maxHealth == 0) then
         return
     end
 
     EnsureStaggerSettingsCache()
-    local barMax = maxHealth * (cachedStaggerCeilingPercent / 100)
+    local barMax = maxHealth
+    if IsSafeNumber(maxHealth) then barMax = maxHealth * (cachedStaggerCeilingPercent / 100) end
 
     bar:SetMinMaxValues(0, barMax)
     bar:SetValue(stagger, Enum.StatusBarInterpolation.ExponentialEaseOut)
 
     local pct = 0
-    local isStaggerSecret = (type(stagger) == "number" and not canaccessvalue(stagger)) or
-                            (type(maxHealth) == "number" and not canaccessvalue(maxHealth))
+    local isStaggerSecret = issecretvalue(stagger) or issecretvalue(maxHealth)
     if not isStaggerSecret and type(stagger) == "number" and type(maxHealth) == "number" then
         pct = (stagger / maxHealth) * 100
     end
@@ -478,7 +482,8 @@ end
 local function ClearIgnorePainState()
     ignorePainFrame = nil
     local bar = CDM.resourceBars[CUSTOM_POWER_TYPES.IgnorePain]
-    if bar and bar:IsShown() then
+    if bar then
+        if CDM.SetResourceAuraFill then CDM.SetResourceAuraFill(bar) end
         bar:SetValue(0)
         bar.ignorePainSecretValue = nil
         UpdateTagTextForPowerType(CUSTOM_POWER_TYPES.IgnorePain)
@@ -487,9 +492,19 @@ end
 
 local function OnIgnorePainSetText(frame, value)
     if ignorePainFrame ~= frame or not CDM.CanAccessViewerObject(frame) then return end
-    if CDM.useCooldownMirrors and issecretvalue(value) then return end
     local bar = CDM.resourceBars[CUSTOM_POWER_TYPES.IgnorePain]
     if not bar or not bar:IsShown() then return end
+    if CDM.useCooldownMirrors then
+        if issecretvalue(value) then
+            CDM.SetResourceAuraFill(bar, IGNORE_PAIN_SPELL_ID, 0, 100)
+            bar:SetValue(0)
+            bar.ignorePainSecretValue = nil
+            if type(value) == "number" then bar.ignorePainSecretValue = value end
+            UpdateTagTextForPowerType(CUSTOM_POWER_TYPES.IgnorePain)
+            return
+        end
+        CDM.SetResourceAuraFill(bar)
+    end
     if type(value) ~= "number" then
         bar:SetValue(0)
         bar.ignorePainSecretValue = nil
@@ -523,7 +538,8 @@ end
 
 function CDM:GetIgnorePainValue()
     local bar = CDM.resourceBars[CUSTOM_POWER_TYPES.IgnorePain]
-    return bar and bar.ignorePainSecretValue or 0
+    if bar and bar.ignorePainSecretValue ~= nil then return bar.ignorePainSecretValue end
+    return 0
 end
 
 local function ScanForIgnorePainFrame()
@@ -548,9 +564,18 @@ local function ScanForIgnorePainFrame()
     end
 end
 
+-- Keep opaque counts intact for text. Consumers choose a native aura
+-- binding or a public numeric path before attempting any arithmetic.
+local function AuraCount(aura)
+    if issecretvalue(aura) or not aura then return 0 end
+    local count = aura.applications
+    if issecretvalue(count) or type(count) == "number" then return count end
+    return 0
+end
+
 local function SeedMaelstrom()
     local a = GetPlayerAuraBySpellID(CDM_C.MAELSTROM_WEAPON_SPELL_ID)
-    maelstromStacks = a and a.applications or 0
+    maelstromStacks = AuraCount(a)
 end
 
 local function UpdateMaelstromBar()
@@ -559,7 +584,7 @@ end
 
 local function SeedFeralOverflowing()
     local a = GetPlayerAuraBySpellID(CDM_C.FERAL_OVERFLOWING_POWER_SPELL_ID)
-    feralOverflowingStacks = a and a.applications or 0
+    feralOverflowingStacks = AuraCount(a)
 end
 
 local function GetFeralOverflowingStacks()
@@ -568,8 +593,11 @@ end
 
 local function SeedTipOfTheSpear()
     local a = GetPlayerAuraBySpellID(CDM_C.TIP_OF_THE_SPEAR_SPELL_ID)
-    tipOfTheSpearStacks = a and a.applications or 0
-    tipOfTheSpearExpirationTime = a and a.expirationTime or nil
+    tipOfTheSpearStacks = AuraCount(a)
+    tipOfTheSpearExpirationTime = nil
+    if not issecretvalue(a) and a and IsSafeNumber(a.expirationTime) then
+        tipOfTheSpearExpirationTime = a.expirationTime
+    end
 end
 
 local function UpdateTipOfTheSpearBar()
@@ -616,11 +644,20 @@ local function GetMageChargeState(barKey)
     return state, def
 end
 
--- Only maxCharges is ever inspected, because it drives layout arithmetic (the
--- recharge segment width and tick placement). currentCharges and the recharge
--- duration are NEVER read or compared -- they go straight into SetValue /
--- SetTimerDuration, which accept secret values and render them correctly.
--- Branching on them is what taints, not passing them through.
+-- Spell charges lack the quantity tag required by 12.2 status bars.
+-- During recharge, one is a lower bound for spells with more than two charges.
+local function GetReadyCharges(info, spellID, max)
+    local current = info.currentCharges
+    if not issecretvalue(current) then return current or 0 end
+    if not CDM.useCooldownMirrors then return current end
+    if issecretvalue(info.isActive) then return 0 end
+    if not info.isActive then return max end
+    local cd = GetSpellCooldown(spellID)
+    if cd and not issecretvalue(cd.isActive) and cd.isActive
+        and not issecretvalue(cd.isOnGCD) and not cd.isOnGCD then return 0 end
+    return 1
+end
+
 local function SeedMageChargeMax(barKey)
     local state, def = GetMageChargeState(barKey)
     if not state then return 0 end
@@ -655,7 +692,7 @@ local function MageChargeRechargeOnUpdate(rechargeBar)
     -- otherwise the bar sits at full charges showing "0.0".
     local spellID = rechargeBar._cdmMageSpellID
     local chargeInfo = spellID and C_Spell.GetSpellCharges(spellID)
-    if not (chargeInfo and chargeInfo.isActive) then
+    if not chargeInfo or issecretvalue(chargeInfo.isActive) or not chargeInfo.isActive then
         text:SetText("")
         rechargeBar:Hide()
         if rechargeBar._cdmTimerHolder then rechargeBar._cdmTimerHolder:Hide() end
@@ -951,11 +988,7 @@ local function UpdateMageChargeBar(bar, barKey)
 
     -- 12.2 permits secret quantities, but not untagged charge counts.
     bar:SetMinMaxValues(0, max)
-    if CDM.useCooldownMirrors and issecretvalue(chargeInfo.currentCharges) then
-        bar:SetValue(0)
-    else
-        bar:SetValue(chargeInfo.currentCharges)
-    end
+    bar:SetValue(GetReadyCharges(chargeInfo, def.spellID, max))
 
     recharge._cdmMageSpellID = def.spellID
     recharge._cdmTimerHolder = bar.mageTimerHolder
@@ -963,13 +996,14 @@ local function UpdateMageChargeBar(bar, barKey)
     -- isActive is a plain boolean even in combat, so it is safe to branch on.
     -- At full charges nothing is recharging: hide the segment and its text
     -- rather than leaving a stalled bar reading "0.0".
-    local isRecharging = chargeInfo.isActive and true or false
+    local isRecharging = not issecretvalue(chargeInfo.isActive) and chargeInfo.isActive == true
     local style = cachedMageChargeText[barKey]
     local wantsText = isRecharging and style and style.enabled
 
-    if isRecharging then
+    local duration = isRecharging and C_Spell.GetSpellChargeDuration(def.spellID)
+    if duration then
         recharge:SetTimerDuration(
-            C_Spell.GetSpellChargeDuration(def.spellID),
+            duration,
             Enum.StatusBarInterpolation.Immediate,
             Enum.StatusBarTimerDirection.ElapsedTime
         )
@@ -979,7 +1013,7 @@ local function UpdateMageChargeBar(bar, barKey)
         recharge:Hide()
     end
 
-    if wantsText then
+    if wantsText and duration then
         ApplyMageChargeTimerFont(recharge, barKey)
         recharge:SetScript("OnUpdate", MageChargeRechargeOnUpdate)
         if bar.mageTimerHolder then bar.mageTimerHolder:Show() end
@@ -1039,7 +1073,7 @@ local function OnMageChargeTalentDataChanged()
     C_Timer.After(0, ReseedMageChargesAfterTalentChange)
 end
 
-local function EnableMageChargeTracking()
+function res.EnableMageChargeTracking()
     for barKey in pairs(MAGE_CHARGE_BARS) do
         SeedMageChargeMax(barKey)
     end
@@ -1055,7 +1089,7 @@ local function EnableMageChargeTracking()
     end)
 end
 
-local function DisableMageChargeTracking()
+function res.DisableMageChargeTracking()
     res.UnregisterResEvent("SPELL_UPDATE_CHARGES")
     CDM:UnregisterTalentDataHandler(OnMageChargeTalentDataChanged)
     for barKey in pairs(MAGE_CHARGE_BARS) do
@@ -1245,7 +1279,7 @@ local essenceRechargeRate = 0.2
 
 local function GetEssenceRechargeRate()
     local info = GetSpellInfo(ESSENCE_RECHARGE_RATE_SPELL_ID)
-    if info and info.castTime and info.castTime > 0 then
+    if info and IsSafeNumber(info.castTime) and info.castTime > 0 then
         return 1 / (info.castTime / 2000)
     end
     return 0.2
@@ -1258,7 +1292,8 @@ local function CountActiveProcOverlays(spellIDs)
     local active = 0
     for i = 1, select("#", overlayFrame:GetChildren()) do
         local child = select(i, overlayFrame:GetChildren())
-        if child and child:IsShown() and spellIDs[child.spellID] then
+        if child and CDM.CanAccessViewerObject(child) and IsSafeNumber(child.spellID)
+            and spellIDs[child.spellID] and child:IsShown() then
             active = active + 1
         end
     end
@@ -1300,14 +1335,17 @@ end
 -- by the recharge rate each frame and snaps forward whenever the real value
 -- catches up (never backward within one essence).
 local function EssenceFillingPipOnUpdate(pip, elapsed)
-    local actual = UnitPartialPower("player", POWER_TYPES.Essence) / 1000
+    local raw = UnitPartialPower("player", POWER_TYPES.Essence)
+    local previous = pip:GetValue()
+    if not IsSafeNumber(raw) or not IsSafeNumber(previous) then return end
+    local actual = raw / 1000
     if actual > essencePrevPartial then
         essencePrevPartial = actual
     else
         actual = essencePrevPartial
     end
 
-    local smooth = math_min(1, pip:GetValue() + elapsed * essenceRechargeRate)
+    local smooth = math_min(1, previous + elapsed * essenceRechargeRate)
     pip:SetValue(math_max(smooth, actual), Enum.StatusBarInterpolation.Immediate)
 end
 
@@ -1319,7 +1357,8 @@ local function ApplyEssenceStates(bar, current, max, readyColor, rechargingColor
             pip:SetValue(1, Enum.StatusBarInterpolation.Immediate)
             SetStatusBarColorIfChanged(pip, readyColor)
         elseif i == current + 1 and current < max then
-            local partial = UnitPartialPower("player", POWER_TYPES.Essence) / 1000
+            local raw = UnitPartialPower("player", POWER_TYPES.Essence)
+            local partial = IsSafeNumber(raw) and raw / 1000 or 0
             pip:SetValue(math_max(partial, essencePrevPartial), Enum.StatusBarInterpolation.Immediate)
             SetStatusBarColorIfChanged(pip, rechargingColor)
             pip:SetScript("OnUpdate", EssenceFillingPipOnUpdate)
@@ -1352,6 +1391,23 @@ local function UpdateEssenceCooldowns(bar)
     local current = UnitPower("player", POWER_TYPES.Essence)
     local max = UnitPowerMax("player", POWER_TYPES.Essence)
 
+    if not IsSafeNumber(current) or not IsSafeNumber(max) then
+        -- The engine can still fill whole essence without Lua comparisons.
+        for i, pip in ipairs(bar.pips) do
+            pip:SetScript("OnUpdate", nil)
+            pip:SetMinMaxValues(i - 1, i)
+            if current ~= nil then pip:SetValue(current, Enum.StatusBarInterpolation.Immediate) end
+        end
+        bar._essenceRange = true
+        bar.hasEssenceRecharging = false
+        essencePrevPartial = 0
+        UpdateEssenceBurstGlow(bar)
+        return
+    elseif bar._essenceRange then
+        for _, pip in ipairs(bar.pips) do pip:SetMinMaxValues(0, 1) end
+        bar._essenceRange = nil
+    end
+
     if current > essencePrevPower then
         essencePrevPartial = 0
     end
@@ -1379,7 +1435,7 @@ local function RefreshEssenceBurstState()
 end
 
 local function OnEssenceOverlayShow(event, spellID)
-    if ESSENCE_BURST_OVERLAY_SPELL_IDS[spellID] then
+    if IsSafeNumber(spellID) and ESSENCE_BURST_OVERLAY_SPELL_IDS[spellID] then
         RefreshEssenceBurstState()
     end
 end
@@ -1389,12 +1445,12 @@ local function OnEssenceOverlayHide(event, spellID)
     -- out when the event fires, so re-count shortly after.
     if spellID == nil then
         RefreshEssenceBurstState()
-    elseif ESSENCE_BURST_OVERLAY_SPELL_IDS[spellID] then
+    elseif IsSafeNumber(spellID) and ESSENCE_BURST_OVERLAY_SPELL_IDS[spellID] then
         C_Timer.After(0.2, RefreshEssenceBurstState)
     end
 end
 
-local function EnableEvokerTracking()
+function res.EnableEvokerTracking()
     essenceRechargeRate = GetEssenceRechargeRate()
     res.RegisterResEvent("SPELL_ACTIVATION_OVERLAY_SHOW", OnEssenceOverlayShow)
     res.RegisterResEvent("SPELL_ACTIVATION_OVERLAY_HIDE", OnEssenceOverlayHide)
@@ -1404,7 +1460,7 @@ local function EnableEvokerTracking()
     end)
 end
 
-local function DisableEvokerTracking()
+function res.DisableEvokerTracking()
     res.UnregisterResEvent("SPELL_ACTIVATION_OVERLAY_SHOW")
     res.UnregisterResEvent("SPELL_ACTIVATION_OVERLAY_HIDE")
     availableEssenceBursts = 0
@@ -1427,14 +1483,14 @@ do
     end
 
     local function OnDivinePurposeOverlayShow(event, spellID)
-        if paladinTrackingEnabled and DIVINE_PURPOSE_OVERLAY_SPELL_IDS[spellID] then
+        if paladinTrackingEnabled and IsSafeNumber(spellID) and DIVINE_PURPOSE_OVERLAY_SPELL_IDS[spellID] then
             -- Defer until Blizzard's handler has made the overlay visible.
             C_Timer.After(0, RefreshDivinePurposeState)
         end
     end
 
     local function OnDivinePurposeOverlayHide(event, spellID)
-        if paladinTrackingEnabled and (spellID == nil or DIVINE_PURPOSE_OVERLAY_SPELL_IDS[spellID]) then
+        if paladinTrackingEnabled and (spellID == nil or (IsSafeNumber(spellID) and DIVINE_PURPOSE_OVERLAY_SPELL_IDS[spellID])) then
             -- Match Essence Burst's delay while the overlay animates out.
             C_Timer.After(0.2, RefreshDivinePurposeState)
         end
@@ -1482,7 +1538,7 @@ local function OnBrewmasterCombatStateChanged(isInCombat)
         StartStaggerTicker()
         return
     end
-    local currentStagger = UnitStagger("player") or 0
+    local currentStagger = UnitStagger("player")
     if IsSafeNumber(currentStagger) and currentStagger > 0 then
         StartStaggerTicker()
         return
@@ -1530,15 +1586,14 @@ end
 
 local function SeedDevourer()
     local resourceAura = GetPlayerAuraBySpellID(CDM_C.DEVOURER_RESOURCE_AURA_SPELL_ID)
-    devourerResourceStacks = resourceAura and resourceAura.applications or 0
+    devourerResourceStacks = AuraCount(resourceAura)
 
-    local collapsingStarAura = CDM_C.DEVOURER_COLLAPSING_STAR_SPELL_ID
-        and GetPlayerAuraBySpellID(CDM_C.DEVOURER_COLLAPSING_STAR_SPELL_ID) or nil
-    devourerCollapsingStarStacks = collapsingStarAura and collapsingStarAura.applications or 0
-
-    local voidMetaAura = CDM_C.DEVOURER_VOID_METAMORPHOSIS_SPELL_ID
-        and GetPlayerAuraBySpellID(CDM_C.DEVOURER_VOID_METAMORPHOSIS_SPELL_ID) or nil
-    devourerVoidMetaInstanceID = voidMetaAura and voidMetaAura.auraInstanceID or nil
+    local star = CDM_C.DEVOURER_COLLAPSING_STAR_SPELL_ID
+    devourerCollapsingStarStacks = AuraCount(star and GetPlayerAuraBySpellID(star))
+    local meta = CDM_C.DEVOURER_VOID_METAMORPHOSIS_SPELL_ID
+    local aura = meta and GetPlayerAuraBySpellID(meta)
+    devourerVoidMetaInstanceID = nil
+    if not issecretvalue(aura) and aura then devourerVoidMetaInstanceID = aura.auraInstanceID end
 end
 
 local function OnDevourerUnitAura(event, unit)
@@ -1592,37 +1647,37 @@ local function OnIronfurPlayerDead()
     guardianOfEluneExpiry = 0
 end
 
-local function EnableVengeanceSoulTracking()
+function res.EnableVengeanceSoulTracking()
     res.RegisterResEvent("SPELL_UPDATE_USES", OnSpellUpdateUses)
     C_Timer.After(0.1, function()
         res.UpdateBarValue(CUSTOM_POWER_TYPES.SoulFragments)
     end)
 end
 
-local function DisableVengeanceSoulTracking()
+function res.DisableVengeanceSoulTracking()
     res.UnregisterResEvent("SPELL_UPDATE_USES")
 end
 
-local function EnableBrewmasterTracking()
+function res.EnableBrewmasterTracking()
     RegisterBrewmasterCombatStateListener()
     res.RegisterResUnitEvent("UNIT_MAXHEALTH", "player", OnStaggerUnitEvent)
     res.RegisterResUnitEvent("UNIT_HEALTH", "player", OnStaggerUnitEvent)
     UpdateStaggerBar()
 
-    local currentStagger = UnitStagger("player") or 0
+    local currentStagger = UnitStagger("player")
     if InCombatLockdown() or (IsSafeNumber(currentStagger) and currentStagger > 0) then
         StartStaggerTicker()
     end
 end
 
-local function DisableBrewmasterTracking()
+function res.DisableBrewmasterTracking()
     UnregisterBrewmasterCombatStateListener()
     res.UnregisterResUnitEvent("UNIT_MAXHEALTH")
     res.UnregisterResUnitEvent("UNIT_HEALTH")
     StopStaggerTicker()
 end
 
-local function EnableMaelstromTracking()
+function res.EnableMaelstromTracking()
     SeedMaelstrom()
     res.RegisterResUnitEvent("UNIT_AURA", "player", OnMaelstromUnitAura)
     C_Timer.After(0.1, function()
@@ -1630,12 +1685,12 @@ local function EnableMaelstromTracking()
     end)
 end
 
-local function DisableMaelstromTracking()
+function res.DisableMaelstromTracking()
     res.UnregisterResUnitEvent("UNIT_AURA")
     maelstromStacks = 0
 end
 
-local function EnableFeralOverflowingTracking()
+function res.EnableFeralOverflowingTracking()
     SeedFeralOverflowing()
     res.RegisterResUnitEvent("UNIT_AURA", "player", OnFeralOverflowingUnitAura)
     C_Timer.After(0.1, function()
@@ -1643,13 +1698,13 @@ local function EnableFeralOverflowingTracking()
     end)
 end
 
-local function DisableFeralOverflowingTracking()
+function res.DisableFeralOverflowingTracking()
     res.UnregisterResUnitEvent("UNIT_AURA")
     feralOverflowingStacks = 0
     res.UpdateBarValue(POWER_TYPES.ComboPoints)
 end
 
-local function EnableTipOfTheSpearTracking()
+function res.EnableTipOfTheSpearTracking()
     SeedTipOfTheSpear()
     res.RegisterResUnitEvent("UNIT_AURA", "player", OnTipOfTheSpearUnitAura)
     C_Timer.After(0.1, function()
@@ -1657,13 +1712,13 @@ local function EnableTipOfTheSpearTracking()
     end)
 end
 
-local function DisableTipOfTheSpearTracking()
+function res.DisableTipOfTheSpearTracking()
     res.UnregisterResUnitEvent("UNIT_AURA")
     tipOfTheSpearStacks = 0
     tipOfTheSpearExpirationTime = nil
 end
 
-local function EnableDevourerTracking()
+function res.EnableDevourerTracking()
     SeedDevourer()
     res.RegisterResUnitEvent("UNIT_AURA", "player", OnDevourerUnitAura)
     res.RegisterResEvent("SPELLS_CHANGED", OnDevourerSpellsChanged)
@@ -1672,7 +1727,7 @@ local function EnableDevourerTracking()
     end)
 end
 
-local function DisableDevourerTracking()
+function res.DisableDevourerTracking()
     res.UnregisterResUnitEvent("UNIT_AURA")
     res.UnregisterResEvent("SPELLS_CHANGED")
     devourerResourceStacks = 0
@@ -1680,17 +1735,17 @@ local function DisableDevourerTracking()
     devourerVoidMetaInstanceID = nil
 end
 
-local function EnableGuardianTracking()
+function res.EnableGuardianTracking()
     RefreshIronfurTalents()
     res.RegisterResUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player", OnGuardianSpellCastSucceeded)
     res.RegisterResEvent("PLAYER_DEAD", OnIronfurPlayerDead)
 end
 
-local function RefreshGuardianTracking()
+function res.RefreshGuardianTracking()
     RefreshIronfurTalents()
 end
 
-local function DisableGuardianTracking()
+function res.DisableGuardianTracking()
     res.UnregisterResUnitEvent("UNIT_SPELLCAST_SUCCEEDED")
     res.UnregisterResEvent("PLAYER_DEAD")
     ClearIronfurState()
@@ -1701,13 +1756,13 @@ local function RefreshIgnorePainVisibility()
     CDM.resourcesHiddenBuffSet[IGNORE_PAIN_SPELL_ID] = hideIcon or nil
 end
 
-local function StartIgnorePainTracking()
+function res.StartIgnorePainTracking()
     RefreshIgnorePainVisibility()
     ignorePainScanRetries = 0
     C_Timer.After(0.2, ScanForIgnorePainFrame)
 end
 
-local function StopIgnorePainTracking()
+function res.StopIgnorePainTracking()
     CDM.resourcesHiddenBuffSet[IGNORE_PAIN_SPELL_ID] = nil
     ClearIgnorePainState()
 end
@@ -1751,7 +1806,7 @@ local function OnTrackerProfileApplied()
     cachedBar2OffsetY = 0
 end
 
-local function DisableAllTrackerTickers()
+function res.DisableAllTrackerTickers()
     if runeUpdateTicker then
         runeUpdateTicker:Cancel()
         runeUpdateTicker = nil
@@ -1793,7 +1848,7 @@ end
 res.IsEssenceRecharging = function(pipIndex)
     local current = UnitPower("player", POWER_TYPES.Essence)
     local max = UnitPowerMax("player", POWER_TYPES.Essence)
-    return pipIndex == current + 1 and current < max
+    return IsSafeNumber(current) and IsSafeNumber(max) and pipIndex == current + 1 and current < max
 end
 
 res.UpdateIronfurBar = UpdateIronfurBar
@@ -1807,33 +1862,11 @@ res.OnRunePowerUpdate = OnRunePowerUpdate
 res.RefreshTrackerFontCache = RefreshTrackerFontCache
 res.RefreshCachedRuneTimerSlot = RefreshCachedRuneTimerSlot
 res.OnTrackerProfileApplied = OnTrackerProfileApplied
-res.DisableAllTrackerTickers = DisableAllTrackerTickers
 res.OnShapeshiftGuardianCheck = OnShapeshiftGuardianCheck
 res.RefreshIgnorePainVisibility = RefreshIgnorePainVisibility
 res.RefreshIronfurTalents = RefreshIronfurTalents
-res.EnableVengeanceSoulTracking = EnableVengeanceSoulTracking
-res.DisableVengeanceSoulTracking = DisableVengeanceSoulTracking
-res.EnableBrewmasterTracking = EnableBrewmasterTracking
-res.DisableBrewmasterTracking = DisableBrewmasterTracking
-res.EnableMaelstromTracking = EnableMaelstromTracking
-res.DisableMaelstromTracking = DisableMaelstromTracking
 res.GetFeralOverflowingStacks = GetFeralOverflowingStacks
-res.EnableFeralOverflowingTracking = EnableFeralOverflowingTracking
-res.DisableFeralOverflowingTracking = DisableFeralOverflowingTracking
 res.UpdateTipOfTheSpearBar = UpdateTipOfTheSpearBar
-res.EnableTipOfTheSpearTracking = EnableTipOfTheSpearTracking
-res.DisableTipOfTheSpearTracking = DisableTipOfTheSpearTracking
 res.UpdateMageChargeBar = UpdateMageChargeBar
 res.LayoutSpacedMageChargeBar = LayoutSpacedMageChargeBar
 res.IsMageChargeSpellAvailable = IsMageChargeSpellAvailable
-res.EnableMageChargeTracking = EnableMageChargeTracking
-res.DisableMageChargeTracking = DisableMageChargeTracking
-res.EnableDevourerTracking = EnableDevourerTracking
-res.DisableDevourerTracking = DisableDevourerTracking
-res.EnableEvokerTracking = EnableEvokerTracking
-res.DisableEvokerTracking = DisableEvokerTracking
-res.EnableGuardianTracking = EnableGuardianTracking
-res.RefreshGuardianTracking = RefreshGuardianTracking
-res.DisableGuardianTracking = DisableGuardianTracking
-res.StartIgnorePainTracking = StartIgnorePainTracking
-res.StopIgnorePainTracking = StopIgnorePainTracking

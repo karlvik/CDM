@@ -671,6 +671,13 @@ local function SizeGate(gate, host, width, height, pad)
 end
 
 StopStackGlow = function(state)
+    if state.engineHost then
+        local fd = GetFrameData(state.engineHost)
+        if fd.engineAura then
+            fd.engineAura = false
+            CDM.QueueAuraRender(state.engineHost)
+        end
+    end
     state.gate.bar:SetValue(state.gate.closeValue or 0)
     if state.gate2 then state.gate2.bar:SetValue(state.gate2.closeValue or 0) end
     HideCustomGlow(state.host)
@@ -776,6 +783,39 @@ FeedStackGlow = function(frame)
         state.width, state.height, state.pad = width, height, pad
     end
     local applications = ReadBuffApplications(frame)
+    if CDM.useCooldownMirrors and frameData.cdmCooldownMirror
+        and (IsSecret(applications) or (applications == nil and IsSecret(frame.auraInstanceID))) then
+        if not state.engineHost then
+            state.engineHost = CreateFrame("Frame", nil, frame)
+            state.engineHost:SetAllPoints()
+            state.engineHost:SetFrameLevel(frame:GetFrameLevel() + 5)
+        end
+        local fd = GetFrameData(state.engineHost)
+        if not fd.engineAura then
+            StopStackGlow(state)
+            fd.engineAura = true
+        end
+        local override = frameData.cdmBuffGlowOverrideType
+        local kind = glowStartFunctions[override] and override or glowCache.type
+        local color = GetGlowColor(frameData.cdmBuffGlowOverrideColor)
+        local r, g, b, a = color and color[1], color and color[2], color and color[3], color and color[4]
+        -- The slot mask and animation are immutable after initialization.
+        if fd.glowThreshold ~= state.threshold or fd.glowOperator ~= state.operator
+            or fd.glowType ~= kind or fd.glowR ~= r or fd.glowG ~= g or fd.glowB ~= b or fd.glowA ~= a
+            or fd.glowWidth ~= width or fd.glowHeight ~= height then
+            fd.bindingRevision = (fd.bindingRevision or 0) + 1
+            fd.slotStyleKey = fd.bindingRevision
+            fd.glowR, fd.glowG, fd.glowB, fd.glowA = r, g, b, a
+            fd.glowWidth, fd.glowHeight = width, height
+        end
+        fd.trackingSource = frame
+        fd.glowThreshold, fd.glowOperator = state.threshold, state.operator
+        fd.glowType, fd.glowSettings, fd.glowColor = kind, glowCache, color
+        CDM.QueueAuraRender(state.engineHost)
+        return
+    elseif state.engineHost and GetFrameData(state.engineHost).engineAura then
+        StopStackGlow(state)
+    end
     if not IsSecret(applications) then
         if applications == nil then
             -- Unknown count on an active buff fails open, even for < 1.

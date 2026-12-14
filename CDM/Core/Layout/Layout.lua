@@ -915,7 +915,7 @@ local function PlaceIconTopLeft(frame, container, x, y, viewer)
     end
 
     local fd = GetFrameData(frame)
-    if fd.cdmCooldownBuffSpellID and InCombatLockdown() then
+    if fd.cdmCooldownBuffSpellID and InCombatLockdown() and (not fd.cdmCooldownMirror or frame:IsProtected()) then
         CDM.combatDirtyViewers[VIEWERS.ESSENTIAL] = true
         return
     end
@@ -1470,6 +1470,7 @@ function CDM:PositionBuffBarFrames(viewer, vName)
         if mirrored and mirrored[frame] then
             frame:SetAlpha(0)
         elseif frame:IsShown() then
+            if CDM.useCooldownMirrors then frame:SetAlpha(1) end
             bars[#bars + 1] = frame
         elseif frame.cooldownInfo then
             self:ApplyBarStyle(frame, vName)
@@ -1508,7 +1509,7 @@ function CDM:PositionBuffBarFrames(viewer, vName)
                 frameWidth = effectiveWidth
 
                 local overridePos = (iconPosition == "HIDDEN") and "HIDDEN" or nil
-                if frame:GetParent() ~= container then
+                if not CDM.useCooldownMirrors and frame:GetParent() ~= container then
                     frame:SetParent(container)
                 end
                 SetupBarFrame(frame, containerLevel, frameWidth, barHeight)
@@ -1530,7 +1531,7 @@ function CDM:PositionBuffBarFrames(viewer, vName)
                 else
                     dualIconPosition = isLeft and "RIGHT" or "LEFT"
                 end
-                if frame:GetParent() ~= container then
+                if not CDM.useCooldownMirrors and frame:GetParent() ~= container then
                     frame:SetParent(container)
                 end
                 SetupBarFrame(frame, containerLevel, frameWidth, barHeight)
@@ -1551,7 +1552,7 @@ function CDM:PositionBuffBarFrames(viewer, vName)
         for i, frame in ipairs(bars) do
             local offset = (i - 1) * (barHeight + spacing)
 
-            if frame:GetParent() ~= container then
+            if not CDM.useCooldownMirrors and frame:GetParent() ~= container then
                 frame:SetParent(container)
             end
             SetupBarFrame(frame, containerLevel, effectiveWidth, barHeight)

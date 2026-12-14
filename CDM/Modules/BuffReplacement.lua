@@ -97,7 +97,7 @@ end
 
 function CDM:QueueBuffReplacements()
     if queued or rebuilding or not self.spellOverrideGates.replacement then return end
-    if InCombatLockdown() then
+    if InCombatLockdown() and not CDM.useCooldownMirrors then
         self.combatDirtyViewers[VIEWERS.BUFF] = true
         for _, route in ipairs(routes) do Sync(route) end
         return
@@ -120,7 +120,7 @@ end
 
 function CDM:PrepareBuffReplacements()
     if rebuilding or not self.spellOverrideGates.replacement then return end
-    if InCombatLockdown() then
+    if InCombatLockdown() and not CDM.useCooldownMirrors then
         self.combatDirtyViewers[VIEWERS.BUFF] = true
         for _, route in ipairs(routes) do Sync(route) end
         return
@@ -158,7 +158,8 @@ function CDM:PrepareBuffReplacements()
     for _, candidate in ipairs(targets) do
         local target, entry = candidate.frame, candidate.entry
         for source in CDM.EnumerateViewerFrames(viewer) do
-            if not bySource[source] and Available(source) and Matches(source, entry.replaceBuffSpellID, entry.replaceBuffCooldownID) then
+            if not bySource[source] and Available(source) and Matches(source, entry.replaceBuffSpellID, entry.replaceBuffCooldownID)
+                and not (InCombatLockdown() and (source:IsProtected() or target:IsProtected())) then
                 local route = { source = source, target = target, spellID = entry.replaceBuffSpellID,
                     cooldownID = entry.replaceBuffCooldownID, alpha = target:GetAlpha(), sourceAlpha = source:GetAlpha() }
                 routes[#routes + 1] = route
@@ -205,7 +206,8 @@ function CDM:RefreshBuffReplacementSlots()
     if not self.spellOverrideGates.replacement then return end
     local specID = self:GetCurrentSpecID()
     for _, route in ipairs(routes) do
-        if not InCombatLockdown() and CDM.CanAccessViewerObject(route.source) then
+        if (not InCombatLockdown() or (CDM.useCooldownMirrors and not route.source:IsProtected()))
+            and CDM.CanAccessViewerObject(route.source) then
             local source = route.source
             -- Replacement sources skip the regular buff layout/style pass.
             self:RestoreCooldownTextIfHidden(source)

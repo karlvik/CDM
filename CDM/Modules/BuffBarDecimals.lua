@@ -147,6 +147,15 @@ local function AddFrameIDs(include, frame, claimed, owner)
     end
 end
 
+-- 12.2 binds the fill and countdown to the same engine button.
+if CDM.useCooldownMirrors then
+    CDM.AuraFormats = {
+        AddVariants = AddVariants, AddFrameIDs = AddFrameIDs,
+        Decimal = GetDecimalFormatter, Bind = SetDurationTextSafe, Options = BuildDurationTextOpts,
+    }
+    return
+end
+
 -- Container lifecycle
 
 local host, container, signature, generationHost

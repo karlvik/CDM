@@ -6,7 +6,8 @@ local math_floor = math.floor
 local math_max = math.max
 local math_min = math.min
 local GetTime = GetTime
-local canaccessvalue = canaccessvalue
+local IsSecret = issecretvalue
+local IsSafeNumber = CDM.IsSafeNumber
 local UnitPower = UnitPower
 local UnitPowerMax = UnitPowerMax
 local UnitPowerType = UnitPowerType
@@ -278,7 +279,7 @@ local function RefreshChargedComboPointLookup()
     end
 
     local chargedPoints = GetUnitChargedPowerPoints("player")
-    if type(chargedPoints) ~= "table" or #chargedPoints == 0 then
+    if IsSecret(chargedPoints) or type(chargedPoints) ~= "table" or #chargedPoints == 0 then
         table_wipe(chargedComboPointLookup)
         return nil
     end
@@ -288,7 +289,7 @@ local function RefreshChargedComboPointLookup()
     local hasEntries = false
     for i = 1, #chargedPoints do
         local pointIndex = chargedPoints[i]
-        if type(pointIndex) == "number" and pointIndex > 0 then
+        if IsSafeNumber(pointIndex) and pointIndex > 0 then
             chargedComboPointLookup[pointIndex] = true
             hasEntries = true
         end
@@ -1446,20 +1447,15 @@ local DEVOURER_STACKS_PER_PIP = 5
 local UpdateBarValue
 
 local function ApplySoulShardStates(bar)
-    local rawPower = UnitPower("player", POWER_TYPES.SoulShards, true) or 0
-    local isRawSecret = type(rawPower) == "number" and not canaccessvalue(rawPower)
-    local specID = currentSpecID
+    local fractional = currentSpecID == 267
+    local rawPower = UnitPower("player", POWER_TYPES.SoulShards, fractional)
+    if rawPower == nil then rawPower = 0 end
+    local hidden = IsSecret(rawPower)
+    local step = fractional and 10 or 1
     local wholePart, fractionalPart
-
-    if isRawSecret then
-        wholePart = UnitPower("player", POWER_TYPES.SoulShards) or 0
-        fractionalPart = 0
-    elseif specID == 267 then
-        wholePart = math_floor(rawPower / 10)
-        fractionalPart = (rawPower % 10) / 10
-    else
-        wholePart = UnitPower("player", POWER_TYPES.SoulShards) or 0
-        fractionalPart = 0
+    if not hidden then
+        wholePart = math_floor(rawPower / step)
+        fractionalPart = (rawPower % step) / step
     end
 
     local readyColor = cachedSoulShardReadyColor or GetPowerColor(POWER_TYPES.SoulShards)
@@ -1467,7 +1463,18 @@ local function ApplySoulShardStates(bar)
 
     for i, pip in ipairs(bar.pips) do
         if not pip:IsShown() then break end
-        if i <= wholePart then
+        if not hidden and pip._shardRange then
+            pip:SetMinMaxValues(0, 1)
+            pip._shardRange = nil
+        end
+        if hidden then
+            -- Let the native range perform the division on tagged power.
+            pip:SetMinMaxValues((i - 1) * step, i * step)
+            pip._shardRange = true
+            pip:SetValue(rawPower, Enum.StatusBarInterpolation.Immediate)
+            SetStatusBarColorIfChanged(pip, readyColor)
+            RememberPipBaseColor(bar, i, readyColor)
+        elseif i <= wholePart then
             pip:SetValue(1, Enum.StatusBarInterpolation.Immediate)
             SetStatusBarColorIfChanged(pip, readyColor)
             RememberPipBaseColor(bar, i, readyColor)
@@ -1490,24 +1497,29 @@ UpdateBarValue = function(powerType)
         return
     end
 
-    local current, max
-
+    local current, max, auraID, step
     if powerType == CUSTOM_POWER_TYPES.SoulFragments then
-        current = GetSpellCastCount(CDM_C.SOUL_CLEAVE_SPELL_ID) or 0
+        current = GetSpellCastCount(CDM_C.SOUL_CLEAVE_SPELL_ID)
+        if current == nil then current = 0 end
         max = MAX_SOUL_FRAGMENTS
     elseif powerType == CUSTOM_POWER_TYPES.MaelstromWeapon then
         current, max = CDM._Res.UpdateMaelstromBar(bar)
+        auraID = CDM_C.MAELSTROM_WEAPON_SPELL_ID
     elseif powerType == CUSTOM_POWER_TYPES.TipOfTheSpear then
         current, max = CDM._Res.UpdateTipOfTheSpearBar(bar)
+        auraID = CDM_C.TIP_OF_THE_SPEAR_SPELL_ID
     elseif IsMageChargeBar(powerType) then
         -- Segmented bar: no value tag and no pip conditions, because the charge
         -- count is never read into Lua (it stays a secret value in combat).
         CDM._Res.UpdateMageChargeBar(bar, powerType)
         return
     elseif powerType == CUSTOM_POWER_TYPES.DevourerSoulFragments then
-        current, max = CDM._Res.GetDevourerSoulValueMax()
-        current = current / DEVOURER_STACKS_PER_PIP
-        max = max / DEVOURER_STACKS_PER_PIP
+        local meta
+        current, max, meta = CDM._Res.GetDevourerSoulValueMax()
+        auraID = meta and CDM_C.DEVOURER_COLLAPSING_STAR_SPELL_ID or CDM_C.DEVOURER_RESOURCE_AURA_SPELL_ID
+        step = DEVOURER_STACKS_PER_PIP
+        if not IsSecret(current) then current = current / step end
+        max = max / step
     elseif powerType == CUSTOM_POWER_TYPES.Ironfur then
         CDM._Res.UpdateIronfurBar()
         return
@@ -1536,6 +1548,14 @@ UpdateBarValue = function(powerType)
             CDM._Res.UpdateTagTextForPowerType(powerType)
             return
         end
+        local hidden = IsSecret(current)
+        local feed = current
+        -- Custom counts are not tagged unit power. Keep them out of SetValue
+        -- and let an application slot drive each aura-backed pip instead.
+        if hidden and (powerType == CUSTOM_POWER_TYPES.DevourerSoulFragments
+            or (CDM.useCooldownMirrors and (auraID or powerType == CUSTOM_POWER_TYPES.SoulFragments))) then
+            feed = 0
+        end
         local isRogueComboPoints = IsRogueComboPoints(powerType)
         local isFeralOverflowing = IsFeralOverflowingComboPoints(powerType)
         local hasChargedPoints = false
@@ -1550,7 +1570,7 @@ UpdateBarValue = function(powerType)
             end
         elseif isFeralOverflowing then
             feralStacks = CDM._Res.GetFeralOverflowingStacks()
-            if feralStacks > 0 then
+            if IsSafeNumber(feralStacks) and feralStacks > 0 then
                 hasChargedPoints = true
                 chargedFilledColor, chargedEmptyColor = GetFeralOverflowingColors()
             end
@@ -1559,12 +1579,19 @@ UpdateBarValue = function(powerType)
         local chargedFilledPips = bar._pipChargedFilled
         local holyPowerColor = powerType == POWER_TYPES.HolyPower and CDM._Res.GetHolyPowerDisplayColor(bar.color)
         for i, pip in ipairs(bar.pips) do
-            pip:SetValue(current, Enum.StatusBarInterpolation.Immediate)
+            if CDM.useCooldownMirrors and auraID then
+                if hidden and i <= max then
+                    CDM.SetResourceAuraFill(pip, auraID, (i - 1) * (step or 1), i * (step or 1))
+                else
+                    CDM.SetResourceAuraFill(pip)
+                end
+            end
+            pip:SetValue(feed, Enum.StatusBarInterpolation.Immediate)
 
             if holyPowerColor then
                 SetStatusBarColorIfChanged(pip, holyPowerColor)
                 RememberPipBaseColor(bar, i, holyPowerColor)
-            elseif hasChargedPoints then
+            elseif hasChargedPoints and not hidden then
                 local isCharged = chargedLookup and chargedLookup[i] or (feralStacks and i <= feralStacks)
 
                 if isCharged and i <= current then
@@ -1610,7 +1637,7 @@ UpdateBarValue = function(powerType)
         bar:SetValue(current, bar._smoothBars and Enum.StatusBarInterpolation.ExponentialEaseOut
                                                or Enum.StatusBarInterpolation.Immediate)
         if CDM._Res.ApplyBarConditions then CDM._Res.ApplyBarConditions(bar, powerType, current, max) end
-        if bar._tickLastMax ~= max then
+        if IsSafeNumber(max) and bar._tickLastMax ~= max then
             bar._tickLastMax = max
             RefreshBarTicks(bar, bar.barKey, max)
         end
@@ -1818,7 +1845,7 @@ local function UpdateBarPositions()
             bar.hasPipSpacing = pipSpacing >= 0
             bar.pipSpacing = pipSpacing
             local max = GetPipBarMax(powerType)
-            if max and max > 0 then
+            if IsSafeNumber(max) and max > 0 then
                 bar:SetSize(barWidth, barHeight)
                 local needsRecreate = ((bar.activePipCount or 0) ~= max) or
                     (bar.lastBarWidth ~= barWidth) or (bar.lastBarHeight ~= barHeight) or
@@ -1842,8 +1869,11 @@ local function UpdateBarPositions()
                 SetTextureIfChanged(bar.bg, bgTexturePath)
                 SetVertexColorIfChanged(bar.bg, bgColor)
             end
-            local tickMax = CDM_C.BAR_KEYS_SUPPORTING_TICKS[barKey]
-                and UnitPowerMax("player", powerType) or nil
+            local tickMax
+            if CDM_C.BAR_KEYS_SUPPORTING_TICKS[barKey] then
+                local value = UnitPowerMax("player", powerType)
+                if IsSafeNumber(value) then tickMax = value end
+            end
             if bar._tickLastMax ~= tickMax then
                 bar._tickLastMax = tickMax
                 RefreshBarTicks(bar, barKey, tickMax)
@@ -1891,6 +1921,7 @@ local function UpdateBarPositions()
     UpdateBorders(activeKeys)
     HideInactiveResourceBars(CDM.currentPowerTypes)
     EnsurePrimaryBarPositioned(activeKeys)
+    if CDM.QueueAuraPositions then CDM.QueueAuraPositions() end
 end
 
 function CDM:UpdateResources()

@@ -127,33 +127,16 @@ local function InstallScaleLockHook(frame)
     frame:SetScale(1)
 end
 
-local nativeSetup = {}
-
-function CDM.RecoverNativeViewer(viewer)
-    local setup = nativeSetup[viewer]
-    if not setup then return end
-    for frame in CDM.EnumerateViewerFrames(viewer) do
-        if CDM.GetFrameData(frame).cdmPendingAcquire then setup(viewer, frame) end
-    end
-end
-
 function CDM:SetupViewer(vName)
     local v = _G[vName]
     if not v then return end
 
-    local mirrored = CDM.useCooldownMirrors and CDM_C.VIEWERS_WITH_OVERRIDE[vName]
-    if mirrored then
+    if CDM.useCooldownMirrors then
         CDM.SetupCooldownMirrors(v, vName)
     elseif v.OnAcquireItemFrame then
-        local function SetupItem(_, itemFrame)
-            local fd = CDM.GetFrameData(itemFrame)
-            if CDM.useCooldownMirrors and (not CDM.CanAccessViewerObject(itemFrame)
-                or (InCombatLockdown() and itemFrame:IsProtected())) then
-                fd.cdmPendingAcquire = true
-                return
-            end
-            fd.cdmPendingAcquire = nil
+        hooksecurefunc(v, "OnAcquireItemFrame", function(_, itemFrame)
             InstallScaleLockHook(itemFrame)
+            local fd = CDM.GetFrameData(itemFrame)
             if CDM.Glow then CDM.Glow:RetireBuffStackGlow(itemFrame) end
             if CDM.PandemicGlow then CDM.PandemicGlow:Reset(itemFrame) end
             fd.cdmAnchor = nil
@@ -223,14 +206,7 @@ function CDM:SetupViewer(vName)
                     if not issecretvalue(shown) and shown then reHideIfResourceHidden(self) end
                 end)
             end
-        end
-        hooksecurefunc(v, "OnAcquireItemFrame", SetupItem)
-        if CDM.useCooldownMirrors then
-            nativeSetup[v] = SetupItem
-            if v.itemFramePool then
-                for item in v.itemFramePool:EnumerateActive() do SetupItem(v, item) end
-            end
-        end
+        end)
     end
 
     if self.UpdateEditModeSelectionOverlay then
@@ -243,7 +219,7 @@ function CDM:SetupViewer(vName)
         end
     end)
 
-    if mirrored then
+    if CDM.useCooldownMirrors then
         self:ForceReanchor(v)
         return
     end
@@ -276,7 +252,7 @@ function CDM:SetupViewer(vName)
         end)
     end
 
-    if v.itemFramePool and not nativeSetup[v] then
+    if v.itemFramePool then
         for itemFrame in CDM.EnumerateViewerFrames(v) do
             InstallScaleLockHook(itemFrame)
         end
@@ -560,12 +536,16 @@ end
 
 function CDM:OnEnable()
     SLASH_CEDM1 = "/cedm"
-    SlashCmdList["CEDM"] = function()
+    SlashCmdList["CEDM"] = function(message)
+        if CDM.PrintMirrorStatus and message and message:lower():match("^%s*status%s*$") then
+            CDM.PrintMirrorStatus()
+            return
+        end
         CDM:RequestConfigOpen("slash", nil)
     end
 
     CreateBuffContainers()
-    SetupMixinHooks()
+    if not CDM.useCooldownMirrors then SetupMixinHooks() end
     for _, vName in ipairs(ALL_VIEWER_NAMES) do
         self:SetupViewer(vName)
     end

@@ -404,7 +404,8 @@ function CDM:PositionCooldownGroupFrames(groupIndex, frames)
             self:ApplyPromotedBuffOverrides(frame)
         end
 
-        if GetFrameData(frame).cdmCooldownBuffSpellID and InCombatLockdown() then
+        if GetFrameData(frame).cdmCooldownBuffSpellID and InCombatLockdown()
+            and (not CDM.useCooldownMirrors or frame:IsProtected()) then
             CDM.combatDirtyViewers[VIEWERS.ESSENTIAL] = true
         else
             frame:ClearAllPoints()
@@ -550,20 +551,17 @@ function CDM:RebuildAuraOverlayEnabledMap()
                 for _, cdID in ipairs(cooldownIDs) do
                     local info = C_CooldownViewer.GetCooldownViewerCooldownInfo(cdID)
                     if info then
-                        local match
-                        if info.overrideTooltipSpellID then
-                            match = spellToEntry[info.overrideTooltipSpellID]
+                        -- Grouped icons store the base spell. Ungrouped icons
+                        -- can use the displayed override. A linked aura is not
+                        -- itself permission to replace a different icon's timer.
+                        local base = IsSafeNumber(info.spellID) and info.spellID
+                        local display = CDM_C.ResolveViewerEntryIdentity(info, cat)
+                        local key = base and seen[base] and base or display
+                        local match = key and spellToEntry[key]
+                        if not match and not seen[key] and IsSafeNumber(info.overrideSpellID) then
+                            match = spellToEntry[info.overrideSpellID]
                         end
-                        if not match then
-                            local hasDistinctOverride = IsSafeNumber(info.overrideSpellID)
-                                and info.overrideSpellID ~= info.spellID
-                            if hasDistinctOverride then
-                                match = spellToEntry[info.overrideSpellID]
-                            end
-                            if not match then
-                                match = spellToEntry[info.spellID]
-                            end
-                        end
+                        local direct = match
                         if not match and info.linkedSpellIDs then
                             for _, lid in ipairs(info.linkedSpellIDs) do
                                 if IsSafeNumber(lid) then
@@ -579,6 +577,14 @@ function CDM:RebuildAuraOverlayEnabledMap()
                                 match = entry
                                 return true
                             end)
+                        end
+                        if match and not direct and match.auraOverlay then
+                            -- Alias matches may still supply a configured state glow.
+                            match = match.glowState and {
+                                glowState = match.glowState,
+                                glowStateColor = match.glowStateColor,
+                                glowType = match.glowType,
+                            } or nil
                         end
                         if match then
                             map[cdID] = match

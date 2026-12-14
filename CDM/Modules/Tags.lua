@@ -14,13 +14,12 @@ local UnitHealthMax = UnitHealthMax
 local UnitPowerPercent = UnitPowerPercent
 local AbbreviateNumbers = AbbreviateNumbers
 local UIParent = UIParent
-local canaccessvalue = canaccessvalue
+local IsSecret = issecretvalue
 local type = type
 local pairs = pairs
 local math_floor = math.floor
 local math_abs = math.abs
 local GetSpellCastCount = C_Spell.GetSpellCastCount
-local GetPlayerAuraBySpellID = C_UnitAuras.GetPlayerAuraBySpellID
 local GetTime = GetTime
 local TruncateWhenZero = C_StringUtil.TruncateWhenZero
 local PowerTypeMana = Enum.PowerType.Mana
@@ -95,12 +94,11 @@ local function GetCurrentPower(powerType)
 
     if type(powerType) == "string" then
         if powerType == "SoulFragments" then
-            return GetSpellCastCount(CDM_C.SOUL_CLEAVE_SPELL_ID) or 0
+            return GetSpellCastCount(CDM_C.SOUL_CLEAVE_SPELL_ID)
         elseif powerType == "DevourerSoulFragments" then
-            return CDM.GetDevourerSoulValueMax() or 0
+            return CDM.GetDevourerSoulValueMax()
         elseif powerType == "MaelstromWeapon" then
-            local auraData = GetPlayerAuraBySpellID(CDM_C.MAELSTROM_WEAPON_SPELL_ID)
-            return auraData and auraData.applications or 0
+            return CDM._Res.UpdateMaelstromBar()
         elseif powerType == "Stagger" then
             local bar = CDM.resourceBars and CDM.resourceBars[powerType]
             if bar and bar.staggerPercent then
@@ -115,27 +113,22 @@ local function GetCurrentPower(powerType)
         elseif powerType == "Ironfur" then
             return CDM.GetIronfurStackCount and CDM:GetIronfurStackCount() or 0
         elseif powerType == "IgnorePain" then
-            return CDM.GetIgnorePainValue and CDM:GetIgnorePainValue() or 0
+            return CDM:GetIgnorePainValue()
         elseif powerType == "TipOfTheSpear" then
-            return CDM.GetTipOfTheSpearStacks and CDM:GetTipOfTheSpearStacks() or 0
+            return CDM:GetTipOfTheSpearStacks()
         end
         return 0
     end
 
-    if powerType == PowerTypeSoulShards then
-        if CDM:GetCurrentSpecID() == 267 then
-            return UnitPower("player", powerType, true) or 0
-        end
-        return UnitPower("player", powerType) or 0
+    if powerType == PowerTypeSoulShards and CDM:GetCurrentSpecID() == 267 then
+        return UnitPower("player", powerType, true)
     end
-
-    local current = UnitPower("player", powerType)
-    return current or 0
+    return UnitPower("player", powerType)
 end
 
 local function RenderToSTimeText(textFrame)
     local exp = CDM.GetTipOfTheSpearExpirationTime and CDM:GetTipOfTheSpearExpirationTime()
-    if not exp then
+    if not IsSafeNumber(exp) then
         textFrame.text:SetText("")
         return
     end
@@ -224,16 +217,17 @@ function TAGS:UpdateTagText(textFrame)
 
     local current = GetCurrentPower(textFrame.powerType)
 
-    local isSecret = (type(current) == "number" and not canaccessvalue(current))
-    local lastSecret = (type(textFrame._lastDisplayValue) == "number" and not canaccessvalue(textFrame._lastDisplayValue))
-
-    if isSecret or lastSecret or (textFrame._lastDisplayValue ~= current) then
-        textFrame._lastDisplayValue = isSecret and nil or current
+    if current == nil then current = 0 end
+    local isSecret = IsSecret(current)
+    if isSecret or IsSecret(textFrame._lastDisplayValue) or textFrame._lastDisplayValue ~= current then
+        -- A secret may go directly to a text widget, never into the public cache.
+        if isSecret then textFrame._lastDisplayValue = nil else textFrame._lastDisplayValue = current end
         if textFrame.powerType == "Stagger" or textFrame.powerType == "SoulFragments" or textFrame.powerType == "DevourerSoulFragments" or textFrame.powerType == "Ironfur" or textFrame.powerType == "IgnorePain" or textFrame.powerType == "MaelstromWeapon" or textFrame.powerType == "TipOfTheSpear" then
             textFrame.text:SetText(TruncateWhenZero(current))
         elseif textFrame.powerType == PowerTypeMana then
             if CDM:GetBarSetting("Mana", "displayAsPercent") then
-                local pct = UnitPowerPercent("player", PowerTypeMana, false, ScaleTo100) or 0
+                local pct = UnitPowerPercent("player", PowerTypeMana, false, ScaleTo100)
+                if pct == nil then pct = 0 end
                 textFrame.text:SetFormattedText("%d", pct)
             elseif manaAbbrevData then
                 textFrame.text:SetText(AbbreviateNumbers(current, manaAbbrevData))
@@ -242,7 +236,9 @@ function TAGS:UpdateTagText(textFrame)
             end
         elseif textFrame.powerType == PowerTypeSoulShards then
             if CDM:GetCurrentSpecID() == 267 then
-                if not isSecret and current % 10 == 0 then
+                if isSecret then
+                    textFrame.text:SetFormattedText("%d", UnitPower("player", PowerTypeSoulShards))
+                elseif current % 10 == 0 then
                     textFrame.text:SetFormattedText("%d", current / 10)
                 else
                     textFrame.text:SetFormattedText("%.1f", current / 10)

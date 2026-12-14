@@ -20,11 +20,8 @@ local math_min = math.min
 local format = string.format
 local table_wipe = wipe
 
--- Own tracking bars that MIRROR Blizzard's BuffBarCooldownViewer frames rather
--- than computing aura state: secret values pass through widget setters natively,
--- so the fill survives combat. Blizzard's own bar frames expose no engine hook
--- (no SetDurationText/SetDurationBar/Cooldown), which is why we render our own.
--- Decimals come from BuffBarDecimals.lua.
+-- On 12.2, a tracking bar owns the public fill until an aura slot has
+-- bound its replacement. The 12.1 path still mirrors the viewer directly.
 --
 -- Bars are fully self-contained (see BuffBarModel.lua): every visual is read
 -- off the bar itself, never off a global. Groups own placement only. Bars live
@@ -370,6 +367,7 @@ local blizzFS = setmetatable({}, { __mode = "k" })
 
 local function GetBlizzBarFontStrings(blizzBar)
     if not blizzBar then return nil, nil end
+    if CDM.useCooldownMirrors then return blizzBar.Name, blizzBar.Duration end
     local cached = blizzFS[blizzBar]
     if cached then
         return cached.nameFS or nil, cached.timerFS or nil
@@ -581,7 +579,9 @@ local BuildStackLayers, BuildTicks, ReleaseStackLayers, ReleaseTicks
 local AnchorStackOverlays
 
 local function StyleSpark(bar, cfg, height)
-    bar._spark:SetShown(cfg.showSpark == true)
+    local fd = CDM.useCooldownMirrors and CDM.GetFrameData(bar)
+    local slotOwnsSpark = fd and fd.fillBound
+    bar._spark:SetShown(cfg.showSpark == true and not slotOwnsSpark)
     if cfg.showSpark ~= true then return end
     local border = cfg.hideBorder ~= true and bar._barBorderHost.border
     if border and not border:IsShown() then border = nil end
@@ -635,6 +635,10 @@ local function StyleBar(bar, cfg, offsetAccum, grow, host)
 
     local texture = ResolveTexture(cfg.texture)
     sb:SetStatusBarTexture(texture)
+    bar._timerEnd, bar._totemTimer = nil, nil
+    if CDM.useCooldownMirrors and cfg.barType ~= M.TYPE_STACK then
+        Pixel.DisableTextureSnap(sb:GetStatusBarTexture())
+    end
     local bc = cfg.barColor
     sb:SetStatusBarColor(bc.r, bc.g, bc.b, bc.a or 1)
     bar._bg:SetTexture(texture)
@@ -906,9 +910,10 @@ local function UpdateIconAndName(bar, cfg, blzChild, blizzBar)
     if (cfg.iconPosition or "LEFT") ~= "HIDDEN" and ic then
         local wrote = false
         local blizzIcon = blzChild and (blzChild.Icon or (blzChild.Bar and blzChild.Bar.Icon))
+        if CDM.useCooldownMirrors and blizzIcon then blizzIcon = blizzIcon.Icon or blizzIcon end
         if blizzIcon and blizzIcon.GetTexture then
             local ok, t = pcall(blizzIcon.GetTexture, blizzIcon)
-            if ok and t then
+            if ok and not IsSecret(t) and t then
                 ic:SetTexture(t)
                 bar._lastIconSID = nil
                 wrote = true
@@ -918,7 +923,7 @@ local function UpdateIconAndName(bar, cfg, blzChild, blizzBar)
             and not IsSecret(blzChild.auraInstanceID) then
             local ok, ad = pcall(C_UnitAuras.GetAuraDataByAuraInstanceID,
                 blzChild.auraDataUnit, blzChild.auraInstanceID)
-            if ok and ad and ad.icon then
+            if ok and not IsSecret(ad) and ad and not IsSecret(ad.icon) and ad.icon then
                 ic:SetTexture(ad.icon)
                 bar._lastIconSID = nil
                 wrote = true
@@ -943,13 +948,13 @@ local function UpdateIconAndName(bar, cfg, blzChild, blizzBar)
             and not IsSecret(blzChild.auraInstanceID) then
             local ok, ad = pcall(C_UnitAuras.GetAuraDataByAuraInstanceID,
                 blzChild.auraDataUnit, blzChild.auraInstanceID)
-            if ok and ad and ad.name then nameStr = ad.name end
+            if ok and not IsSecret(ad) and ad and not IsSecret(ad.name) and ad.name then nameStr = ad.name end
         end
         if not nameStr and blizzBar then
             local nameFS = GetBlizzBarFontStrings(blizzBar)
             if nameFS then
                 local ok, txt = pcall(nameFS.GetText, nameFS)
-                if ok and txt then nameStr = txt end
+                if ok and not IsSecret(txt) and txt then nameStr = txt end
             end
         end
         if not nameStr and IsUsableSID(cfg.spellID) then
@@ -1063,6 +1068,17 @@ end
 --   unreadable (plain bool) -- up, but the count cannot be read
 local function ReadStackCount(bar, cfg, blzChild, fbAura, isActive)
     local auraData = fbAura
+    if CDM.useCooldownMirrors and blzChild and isActive then
+        local cached = blzChild.auraDataCached
+        if IsSecret(cached) then return true, nil, true end
+        if cached then
+            -- A restricted instance ID does not imply a restricted count.
+            auraData = cached
+        elseif IsSecret(blzChild.auraInstanceID) or CDM.GetFrameData(blzChild).engineAura then
+            return true, nil, true
+        end
+    end
+    if IsSecret(auraData) then return true, nil, true end
     if not auraData then
         -- Presence is a nil-check on auraInstanceID only; comparing it taints.
         local present = isActive or (blzChild and blzChild.auraInstanceID ~= nil)
@@ -1077,6 +1093,7 @@ local function ReadStackCount(bar, cfg, blzChild, fbAura, isActive)
         return false, nil, false
     end
 
+    if IsSecret(auraData) then return true, nil, true end
     local apps = auraData.applications
     if CDM.useCooldownMirrors and IsSecret(apps) then return true, nil, true end
     -- Blizzard OMITS applications entirely at a single stack. Without this
@@ -1125,7 +1142,10 @@ local function UpdateTimerStackText(bar, cfg, blzChild, fbAura)
     end
 
     local count
-    if fbAura then
+    if IsSecret(fbAura) then
+        stackText:Hide()
+        return
+    elseif fbAura then
         local c = fbAura.applications
         if type(c) == "number" and not IsSecret(c) then count = c end
     elseif blzChild and blzChild.auraInstanceID ~= nil and blzChild.auraDataUnit
@@ -1155,8 +1175,112 @@ end
 
 local Renderers = {}
 
+local function UseEngine(bar, cfg, source, enabled)
+    local fd = CDM.GetFrameData(bar)
+    local unit = source and source.auraDataUnit
+    local auraID = source and source.auraSpellID
+    local linkedID = source and source.cooldownInfo and source.cooldownInfo.linkedSpellID
+    if IsSecret(auraID) then auraID = nil end
+    if IsSecret(linkedID) then linkedID = nil end
+    local kind, maxStacks = cfg and cfg.barType, cfg and cfg.maxStacks
+    local sid = cfg and cfg.spellID
+    if fd.trackingKind == kind and fd.trackingMax == maxStacks and fd.trackingSID == sid
+        and fd.trackingAuraID == auraID and fd.trackingLinkedID == linkedID
+        and fd.engineAura == enabled and fd.trackingSource == source
+        and fd.trackingConfig == cfg and fd.trackingUnit == unit then return end
+    fd.trackingAuraID, fd.trackingLinkedID = auraID, linkedID
+    fd.engineAura, fd.trackingSource, fd.trackingConfig, fd.trackingUnit = enabled, source, cfg, unit
+    fd.trackingKind, fd.trackingMax, fd.trackingSID = kind, maxStacks, sid
+    fd.bindingRevision = (fd.bindingRevision or 0) + 1
+    fd.fillBound, fd.timerBound = false, false
+    bar._slotFill = nil
+    if cfg then bar._spark:SetShown(cfg.showSpark == true) end
+    CDM.QueueAuraRender(bar)
+end
+
+local function RenderMirrorTimer(bar, cfg, ctx)
+    local blzChild, blizzBar, fbAura = ctx.blzChild, ctx.blizzBar, ctx.fbAura
+    local native = ctx.isActive and blzChild
+    local aura = fbAura
+    if native then aura = native.auraDataCached end
+    local info = native and native.cooldownInfo
+    if not (native and native.totemData) then bar._totemTimer = nil end
+    local hidden = IsSecret(aura) or (aura and (IsSecret(aura.duration) or IsSecret(aura.expirationTime)))
+    local timed = not hidden and aura and type(aura.duration) == "number"
+        and type(aura.expirationTime) == "number" and aura.duration > 0 and aura.expirationTime > 0
+    local knownAura = info and (info.selfAura == true or (info.selfAura == false and info.hasAura == true))
+    local restricted = hidden or (native and not timed and
+        (CDM.GetFrameData(native).engineAura or IsSecret(native.auraInstanceID)))
+    -- Keep a known aura on one binding across combat transitions. Totems
+    -- have no aura slot and must retain their native timer.
+    local request = not (native and native.totemData) and (restricted or (timed and knownAura))
+    UseEngine(bar, cfg, native or nil, request == true)
+    if not request and (not timed or (native and native.totemData)) then
+        bar._timerEnd = nil
+        return false
+    end
+
+    if not bar:IsShown() then bar:Show() end
+    local fd = CDM.GetFrameData(bar)
+    local ownsFill = request and fd.fillBound == true
+    if bar._slotFill ~= ownsFill then
+        bar._slotFill = ownsFill
+        bar._spark:SetShown(cfg.showSpark == true and not ownsFill)
+        if ownsFill then
+            bar._timerEnd = nil
+            bar._bar:SetValue(0)
+            bar._timerText:Hide()
+        end
+    end
+    if not ownsFill and timed then
+        -- Bind once per application or extension. Rewriting the range or
+        -- value during a drain interrupts the native timer.
+        if bar._timerEnd ~= aura.expirationTime or bar._timerLength ~= aura.duration then
+            local timer = bar._durationObject or C_DurationUtil.CreateDuration()
+            timer:SetTimeFromStart(aura.expirationTime - aura.duration, aura.duration)
+            bar._bar:SetMinMaxValues(0, 1)
+            bar._bar:SetTimerDuration(timer, Enum.StatusBarInterpolation.Immediate,
+                Enum.StatusBarTimerDirection.RemainingTime)
+            bar._durationObject = timer
+            bar._timerEnd, bar._timerLength = aura.expirationTime, aura.duration
+        end
+    elseif not ownsFill then
+        -- A request is not a binding. Preserve a running public timer
+        -- during handoff, otherwise show activity without invented time.
+        if not bar._timerEnd or bar._timerEnd <= GetTime() then
+            bar._timerEnd = nil
+            bar._bar:SetMinMaxValues(0, 1)
+            bar._bar:SetValue(1)
+        end
+    end
+
+    -- A valid fill does not imply SetDurationText accepted the formatter.
+    -- Only use the public expiration while it remains readable.
+    local remaining = timed and not fd.timerBound and aura.expirationTime - GetTime()
+    if remaining and remaining > 0 and cfg.showDuration ~= false then
+        local threshold = cfg.timerDecimals ~= false and (cfg.decimalThreshold or 5) or 0
+        if remaining < threshold then
+            bar._timerText:SetText(format("%.1f", remaining))
+        elseif remaining <= 59 then
+            bar._timerText:SetText(format("%d", math_ceil(remaining)))
+        elseif remaining <= 3599 then
+            local seconds = math_ceil(remaining)
+            bar._timerText:SetText(format("%d:%02d", math_floor(seconds / 60), seconds % 60))
+        else
+            bar._timerText:SetText(FormatTime(remaining))
+        end
+        bar._timerText:Show()
+    else
+        bar._timerText:Hide()
+    end
+    UpdateIconAndName(bar, cfg, blzChild, blizzBar)
+    UpdateTimerStackText(bar, cfg, blzChild, fbAura)
+    return true
+end
+
 Renderers[M.TYPE_TIMER] = function(bar, cfg, ctx)
     local blzChild, blizzBar, fbAura = ctx.blzChild, ctx.blizzBar, ctx.fbAura
+    if CDM.useCooldownMirrors and RenderMirrorTimer(bar, cfg, ctx) then return true end
     if bar._engineOwnsTimer or cfg.showDuration == false then
         bar._timerText:Hide()
     end
@@ -1165,9 +1289,17 @@ Renderers[M.TYPE_TIMER] = function(bar, cfg, ctx)
         if not bar:IsShown() then bar:Show() end
         local sb = bar._bar
 
-        if blizzBar then
-            -- Secret values pass through the setters; never read or compare
-            -- them in Lua.
+        local totem = CDM.useCooldownMirrors and blzChild and blzChild.totemData
+            and CDM.GetFrameData(blzChild).totemTimer
+        if totem then
+            if bar._totemTimer ~= totem then
+                sb:SetMinMaxValues(0, 1)
+                sb:SetTimerDuration(totem, Enum.StatusBarInterpolation.Immediate,
+                    Enum.StatusBarTimerDirection.RemainingTime)
+                bar._totemTimer = totem
+            end
+        elseif blizzBar then
+            bar._totemTimer = nil
             pcall(MirrorFill, sb, blizzBar)
             -- Fill colour is StyleBar's (cfg.barColor); mirroring Blizzard's
             -- here would overwrite it every tick.
@@ -1242,6 +1374,15 @@ Renderers[M.TYPE_STACK] = function(bar, cfg, ctx)
     local tracking, count, unreadable =
         ReadStackCount(bar, cfg, blzChild, fbAura, ctx.isActive)
 
+    if CDM.useCooldownMirrors then
+        local engine = tracking and unreadable == true
+        UseEngine(bar, cfg, ctx.isActive and blzChild or nil, engine)
+        local ownsFill = engine and CDM.GetFrameData(bar).fillBound == true
+        if bar._slotFill ~= ownsFill then
+            bar._slotFill = ownsFill
+            bar._spark:SetShown(cfg.showSpark == true and not ownsFill)
+        end
+    end
     local showText = cfg.showApplications ~= false
     local stackText = bar._stackText
 
@@ -1274,8 +1415,8 @@ Renderers[M.TYPE_STACK] = function(bar, cfg, ctx)
     if not bar:IsShown() then bar:Show() end
 
     if unreadable then
-        SetAllBarsFull(bar)
-        -- Fail-open: full bar, no number. Nothing to show either way.
+        -- Never clear the public fill before the base application slot binds.
+        if bar._slotFill then SetAllBarsValue(bar, 0) else SetAllBarsFull(bar) end
         stackText:SetText("")
         stackText:Hide()
     else
@@ -1296,7 +1437,7 @@ end
 
 -- The tick
 
-local ticker
+local ticker, reportedTickError
 local accum = 0
 local idleTicks = 0
 local IDLE_LIMIT = 30
@@ -1311,6 +1452,50 @@ CDM.BuffBarTimers_Wake = Wake
 
 local tickCtx = {}
 
+local function RenderEntry(bar, cfg, blzChild)
+    if blzChild and not CDM.CanAccessViewerObject(blzChild) then blzChild = nil end
+
+    -- IsActive(), not IsShown(): items stay shown while inactive unless
+    -- Blizzard's "Hide When Inactive" is on. pcall'd -- an unprotected
+    -- read throws under the 12.1 combat restriction and kills the tick.
+    local isActive = false
+    if blzChild then
+        if blzChild.IsActive then
+            local ok, a = pcall(blzChild.IsActive, blzChild)
+            if ok and not IsSecret(a) then isActive = a and true or false end
+        elseif blzChild.IsShown then
+            local ok, s = pcall(blzChild.IsShown, blzChild)
+            if ok and not IsSecret(s) then isActive = s and true or false end
+        end
+    end
+
+    -- The viewer can fail to bind a fresh aura, and some spells have no
+    -- CDM presence at all. Known-ID query, never a scan.
+    local fbAura
+    if not isActive and IsUsableSID(cfg.spellID)
+        and C_UnitAuras and C_UnitAuras.GetPlayerAuraBySpellID then
+        fbAura = C_UnitAuras.GetPlayerAuraBySpellID(cfg.spellID)
+        if not IsSecret(fbAura) and not fbAura and IsUsableSID(cfg.baseSpellID) then
+            fbAura = C_UnitAuras.GetPlayerAuraBySpellID(cfg.baseSpellID)
+        end
+        -- Keep the memo dirty while a fallback is live so the next tick
+        -- re-pairs the moment the real frame appears.
+        if IsSecret(fbAura) or fbAura then assignDirty = true end
+    end
+
+    tickCtx.blzChild = blzChild
+    tickCtx.blizzBar = blzChild and blzChild.Bar
+    tickCtx.isActive = isActive
+    tickCtx.fbAura = fbAura
+
+    -- Two distinct answers: `active` drives the idle sleeper,
+    -- `owned` means the renderer has already decided this bar's
+    -- visibility and the shared hide below must keep its hands off
+    -- (a stack bar with Always Show On stays up while it is down).
+    local render = Renderers[cfg.barType] or Renderers[M.TYPE_TIMER]
+    return render(bar, cfg, tickCtx)
+end
+
 local function Tick()
     local entries = GetEntries()
     if #entries == 0 then return false end
@@ -1323,49 +1508,15 @@ local function Tick()
         local cfg = entries[i].bar
         local bar = barFrames[i]
         if bar then
-            local blzChild = map[cfg]
-            if blzChild and not CDM.CanAccessViewerObject(blzChild) then blzChild = nil end
-
-            -- IsActive(), not IsShown(): items stay shown while inactive unless
-            -- Blizzard's "Hide When Inactive" is on. pcall'd -- an unprotected
-            -- read throws under the 12.1 combat restriction and kills the tick.
-            local isActive = false
-            if blzChild then
-                if blzChild.IsActive then
-                    local ok, a = pcall(blzChild.IsActive, blzChild)
-                    if ok then isActive = a and true or false end
-                elseif blzChild.IsShown then
-                    local ok, s = pcall(blzChild.IsShown, blzChild)
-                    if ok then isActive = s and true or false end
+            -- A bad aura or widget must not stall every subsequent bar.
+            local ok, active, owned = pcall(RenderEntry, bar, cfg, map[cfg])
+            if not ok then
+                if not bar._renderError then
+                    bar._renderError = true
+                    geterrorhandler()(active)
                 end
+                active, owned = false, true
             end
-
-            -- The viewer can fail to bind a fresh aura, and some spells have no
-            -- CDM presence at all. Known-ID query, never a scan.
-            local fbAura
-            if not isActive and IsUsableSID(cfg.spellID)
-                and C_UnitAuras and C_UnitAuras.GetPlayerAuraBySpellID then
-                fbAura = C_UnitAuras.GetPlayerAuraBySpellID(cfg.spellID)
-                if not fbAura and IsUsableSID(cfg.baseSpellID) then
-                    fbAura = C_UnitAuras.GetPlayerAuraBySpellID(cfg.baseSpellID)
-                end
-                -- Keep the memo dirty while a fallback is live so the next tick
-                -- re-pairs the moment the real frame appears.
-                if fbAura then assignDirty = true end
-            end
-
-            tickCtx.blzChild = blzChild
-            tickCtx.blizzBar = blzChild and blzChild.Bar
-            tickCtx.isActive = isActive
-            tickCtx.fbAura = fbAura
-
-            -- Two distinct answers: `active` drives the idle sleeper,
-            -- `owned` means the renderer has already decided this bar's
-            -- visibility and the shared hide below must keep its hands off
-            -- (a stack bar with Always Show On stays up while it is down).
-            local render = Renderers[cfg.barType] or Renderers[M.TYPE_TIMER]
-            local active, owned = render(bar, cfg, tickCtx)
-
             if active then
                 live = true
             elseif not owned and bar:IsShown() then
@@ -1439,6 +1590,11 @@ local function Rebuild()
         -- spellID check covers the SAME bar being retargeted at a new spell,
         -- which leaves the table identity unchanged.
         local rebound = bar._boundCfg ~= cfg or bar._boundSID ~= cfg.spellID
+        if CDM.useCooldownMirrors and (rebound or bar._boundType ~= cfg.barType) then
+            UseEngine(bar, cfg, nil, false)
+            bar._boundType = cfg.barType
+        end
+        bar._renderError = nil
         if rebound then
             bar._boundCfg = cfg
             bar._boundSID = cfg.spellID
@@ -1485,6 +1641,7 @@ local function Rebuild()
         local bar = barFrames[i]
         if bar then
             bar:Hide()
+            if CDM.useCooldownMirrors then UseEngine(bar, nil, nil, false) end
             bar._engBtn, bar._engFS = nil, nil
             bar._engineOwnsTimer = nil
             -- Clear the pairing too: if this slot is reused later the identity
@@ -1505,6 +1662,7 @@ local function Rebuild()
 
     CDM.InvalidateBuffBarTimerFrames()
     if CDM.BuffBarDecimals_Sync then CDM.BuffBarDecimals_Sync() end
+    if CDM.QueueAuraPositions then CDM.QueueAuraPositions() end
 
     -- Deferred re-anchor for stack overlays and ticks. Widget geometry is not
     -- resolved until after layout: GetStatusBarTexture() and GetWidth() both
@@ -1544,12 +1702,18 @@ local function EnsureTicker()
     ticker:SetScript("OnUpdate", function(self, elapsed)
         accum = accum + elapsed
         if accum < 0.016 then return end
-        accum = 0
+        accum = accum % 0.016
         -- Backstop: an unhandled error inside Tick would otherwise propagate
         -- out of OnUpdate every frame. Treat a failed tick as "not live" so
         -- the sleeper still retires it instead of erroring forever.
         local ok, live = pcall(Tick)
-        if not ok then live = false end
+        if not ok then
+            if not reportedTickError then
+                reportedTickError = true
+                geterrorhandler()(live)
+            end
+            live = false
+        end
         if live then
             idleTicks = 0
         else
@@ -1581,7 +1745,7 @@ end, 55, { "BUFF_DATA", "LAYOUT", "STYLE", "CONSTANTS" })
 
 -- Composition edges: retire the assignment memo and wake the sleeper.
 CDM:RegisterEvent("UNIT_AURA", function(_, unit)
-    if unit ~= "player" then return end
+    if unit ~= "player" and not (CDM.useCooldownMirrors and unit == "target") then return end
     assignDirty = true
     Wake()
 end)

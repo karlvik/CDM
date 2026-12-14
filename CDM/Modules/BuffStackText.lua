@@ -113,6 +113,52 @@ local function GetStyle(ov, frameData)
     return style, table.concat(style, ":")
 end
 
+if CDM.useCooldownMirrors then
+    -- The 12.2 slot owns its text for life. Never poll its binding or
+    -- parent an engine subtree to a movable icon.
+    local function Update(frame)
+        if not frame.Applications then return end
+        local fd = GetFrameData(frame)
+        if not fd.cdmCooldownMirror then return end
+        local ov = CDM.ResolveBuffSpellOverrideForFrame(frame, fd)
+        local custom = ov and not ov.hideStacks and (ov.stackTextThresholdEnabled or ov.stackTextShowSingle)
+        local native = frame.Applications.Applications
+        local hidden = ov and ov.hideStacks == true
+        if not custom and not fd.countHost then
+            native:SetAlpha(hidden and 0 or 1)
+            return
+        end
+        if not fd.countHost then
+            fd.countHost = CreateFrame("Frame", nil, frame)
+            fd.countHost:SetAllPoints()
+            fd.countHost:SetFrameLevel(frame:GetFrameLevel() + 7)
+        end
+        local data = GetFrameData(fd.countHost)
+        data.trackingSource = frame
+        data.countText, data.hideCount = native, hidden
+        local styleKey
+        if custom then
+            local style, fontKey = GetStyle(ov, fd)
+            local points, ruleKey = BuildBreakpoints(ov)
+            if style then
+                data.auraStackTextStyle, data.countBreakpoints = style, points
+                styleKey = fontKey .. "/" .. ruleKey
+            end
+        end
+        data.engineAura = styleKey ~= nil
+        if data.slotStyleKey ~= styleKey then
+            data.slotStyleKey = styleKey
+            data.bindingRevision = (data.bindingRevision or 0) + 1
+            data.countBound = false
+        end
+        native:SetAlpha((hidden or data.countBound) and 0 or 1)
+        CDM.QueueAuraRender(fd.countHost)
+    end
+    hooksecurefunc(CDM, "ApplyStyle", function(_, frame) if frame then Update(frame) end end)
+    hooksecurefunc(CDM, "ApplyUngroupedBuffOverrides", function(_, frame) if frame then Update(frame) end end)
+    return
+end
+
 local function StyleButton(record, source)
     local button, text = source.button, source.text
     assert(not InCombatLockdown() and Accessible(button))

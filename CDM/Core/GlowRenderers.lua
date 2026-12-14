@@ -116,6 +116,78 @@ local function ConfigureFlipBook(layer, style, speed)
     layer.texture:Show()
 end
 
+-- Slot descendants become inaccessible after initialization. Native animation
+-- groups keep playing without LibCustomGlow's per-frame Lua updates.
+local PROC_LOOP = {
+    atlas = "UI-HUD-ActionBar-Proc-Loop-Flipbook", rows = 6, columns = 5, frames = 30, duration = 1,
+}
+
+function Renderers.StartAuraGlow(button, mask, data, w, h)
+    local kind, color, cfg = data.glowType, data.glowColor, data.glowSettings
+    local function Tint(t)
+        t:AddMaskTexture(mask)
+        t:SetBlendMode("ADD")
+        if color then
+            t:SetDesaturated(true)
+            t:SetVertexColor(color[1], color[2], color[3], color[4] or 1)
+        end
+    end
+    if kind == "proc" or kind == "gcd" then
+        local layer = CreateFlipBookLayer(button)
+        local proc = kind == "proc"
+        ConfigureFlipBook(layer, proc and PROC_LOOP or FLIPBOOK_STYLES.gcd)
+        if proc then layer.animation:SetDuration(math.max(0.05, cfg.procDuration)) end
+        layer.texture:SetSize(w * 1.6 + (proc and cfg.procXOffset * 2 or 0),
+            h * 1.6 + (proc and cfg.procYOffset * 2 or 0))
+        Tint(layer.texture)
+        layer.group:Play()
+        return
+    end
+    local function Pulse(t, duration, delay)
+        Tint(t)
+        local group = t:CreateAnimationGroup()
+        group:SetLooping("BOUNCE")
+        local fade = group:CreateAnimation("Alpha")
+        fade:SetFromAlpha(0.15)
+        fade:SetToAlpha(1)
+        fade:SetDuration(duration)
+        fade:SetStartDelay(delay)
+        group:Play()
+    end
+    if kind == "pixel" or kind == "autocast" then
+        local pixel = kind == "pixel"
+        local n = math.max(1, math.ceil((pixel and cfg.pixelLines or cfg.autocastParticles * 4) / 4))
+        local width = w + 2 * (pixel and cfg.pixelXOffset or cfg.autocastXOffset)
+        local height = h + 2 * (pixel and cfg.pixelYOffset or cfg.autocastYOffset)
+        local size = pixel and cfg.pixelThickness or 10 * cfg.autocastScale
+        local period = math.max(0.1, math.abs(pixel and cfg.pixelFrequency or cfg.autocastFrequency))
+        for side = 1, 4 do
+            local horizontal = side % 2 == 1
+            local sign = side <= 2 and 1 or -1
+            local length = pixel and (cfg.pixelLength > 0 and cfg.pixelLength or (horizontal and width or height) / (n * 2)) or size
+            for i = 1, n do
+                local t = button:CreateTexture(nil, "OVERLAY")
+                if pixel then t:SetColorTexture(1, 1, 1)
+                else t:SetTexture("Interface\\Cooldown\\star4") end
+                t:SetSize(horizontal and length or size, horizontal and size or length)
+                local pos = (i - 0.5) / n - 0.5
+                t:SetPoint("CENTER", button, "CENTER", sign * width * (horizontal and pos or 0.5),
+                    sign * height * (horizontal and 0.5 or -pos))
+                Pulse(t, period, period * (i - 1) / n)
+            end
+        end
+        return
+    end
+    local t = button:CreateTexture(nil, "OVERLAY")
+    local classic = kind == "button"
+    t:SetTexture(classic and "Interface\\Buttons\\UI-ActionButton-Border" or SQUARE_GLOW)
+    local scale = classic and 1.8 or 1.2
+    t:SetSize(w * scale, h * scale)
+    t:SetPoint("CENTER")
+    if not color then t:SetVertexColor(1, 0.85, 0.25) end
+    Pulse(t, classic and math.max(0.1, math.abs(cfg.buttonFrequency)) or 0.6, 0)
+end
+
 function Renderers.StartFlipBook(owner, frameLevel, styleID, color, options)
     Renderers.Stop(owner)
     local wrapper = GetWrapper(owner, frameLevel)

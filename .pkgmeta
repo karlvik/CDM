@@ -9,6 +9,7 @@ manual-changelog: CDM/CDM/CHANGELOG.md
 
 
 ignore:
+ - tests/
  - .vscode/
  - .claude/
  - AGENTS.md

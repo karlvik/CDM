@@ -262,7 +262,9 @@ local function ApplyBarConditions(bar, powerType, current, max)
         return
     end
 
-    local powerMax = max or UnitPowerMax("player", powerType)
+    local powerMax = max
+    if powerMax == nil then powerMax = UnitPowerMax("player", powerType) end
+    if not IsSafeNumber(powerMax) then return end
     local currentSpec = res.GetCurrentSpecID() or 0
 
     if not cache then
@@ -363,7 +365,8 @@ local function ApplyBarConditions(bar, powerType, current, max)
         local sr = UnitPowerPercent("player", powerType, false, c.r)
         local sg = UnitPowerPercent("player", powerType, false, c.g)
         local sb = UnitPowerPercent("player", powerType, false, c.b)
-        local sa = cache.hasColorA and UnitPowerPercent("player", powerType, false, c.aColor) or cache.baseA
+        local sa = cache.baseA
+        if cache.hasColorA then sa = UnitPowerPercent("player", powerType, false, c.aColor) end
         bar:SetStatusBarColor(sr, sg, sb, sa)
         condState.color = true
     elseif condState.color then
@@ -377,7 +380,8 @@ local function ApplyBarConditions(bar, powerType, current, max)
             local sr = UnitPowerPercent("player", powerType, false, c.bgR)
             local sg = UnitPowerPercent("player", powerType, false, c.bgG)
             local sb = UnitPowerPercent("player", powerType, false, c.bgB)
-            local sa = cache.hasBgA and UnitPowerPercent("player", powerType, false, c.bgA) or cache.baseBgA
+            local sa = cache.baseBgA
+            if cache.hasBgA then sa = UnitPowerPercent("player", powerType, false, c.bgA) end
             bar.bg:SetVertexColor(sr, sg, sb, sa)
             condState.bg = true
         elseif condState.bg then
@@ -399,7 +403,8 @@ local function ApplyBarConditions(bar, powerType, current, max)
         local sr = UnitPowerPercent("player", powerType, false, c.tagR)
         local sg = UnitPowerPercent("player", powerType, false, c.tagG)
         local sb = UnitPowerPercent("player", powerType, false, c.tagB)
-        local sa = cache.hasTagA and UnitPowerPercent("player", powerType, false, c.tagA) or cache.baseTagA
+        local sa = cache.baseTagA
+        if cache.hasTagA then sa = UnitPowerPercent("player", powerType, false, c.tagA) end
         local textFrame = CDM.TAGS and CDM.TAGS.textFrames and CDM.TAGS.textFrames[powerType]
         if textFrame and textFrame.text then
             textFrame.text:SetTextColor(sr, sg, sb, sa)
@@ -422,7 +427,7 @@ end
 local scratchState = {}
 
 local function BuildBarState(powerType, current, max)
-    local safe = IsSafeNumber(current)
+    local safe = IsSafeNumber(current) and IsSafeNumber(max)
     scratchState.powerValue = safe and current or nil
     scratchState.powerFull = safe and max and max > 0 and current >= max or false
     scratchState.powerPercent = safe and max and max > 0 and (current / max * 100) or 0
