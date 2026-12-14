@@ -108,7 +108,7 @@ local function CreateCastBarTab(page, tabId)
         blizzHidden,
         function(checked)
             CDM.db.hideBlizzardCastBar = checked
-            if checked and API.DisableBlizzardPlayerCastBar then
+            if API.DisableBlizzardPlayerCastBar then
                 API:DisableBlizzardPlayerCastBar()
             end
         end

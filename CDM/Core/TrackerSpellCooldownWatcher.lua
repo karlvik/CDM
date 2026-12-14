@@ -5,7 +5,6 @@ local pairs = pairs
 local next = next
 local type = type
 
-local watcherFrame = CreateFrame("Frame")
 local dispatchPending = false
 local dispatchFrame = CreateFrame("Frame")
 dispatchFrame:Hide()
@@ -16,16 +15,6 @@ local ownerWatches = {}
 local spellRefCounts = {}
 local activeSpellCount = 0
 local unwatchScratch = {}
-
-local function RefreshWatcherEventRegistration()
-    if activeSpellCount > 0 then
-        watcherFrame:RegisterEvent("SPELL_UPDATE_COOLDOWN")
-        watcherFrame:RegisterEvent("SPELL_UPDATE_CHARGES")
-    else
-        watcherFrame:UnregisterEvent("SPELL_UPDATE_COOLDOWN")
-        watcherFrame:UnregisterEvent("SPELL_UPDATE_CHARGES")
-    end
-end
 
 local function DoDispatchSpellWatchers()
     dispatchPending = false
@@ -66,15 +55,18 @@ local function QueueDispatchSpellWatchers()
     dispatchFrame:Show()
 end
 
-watcherFrame:SetScript("OnEvent", function(_, event)
+local function OnSpellUpdate(event)
+    if activeSpellCount == 0 then return end
     if event == "SPELL_UPDATE_COOLDOWN" then
         hasCooldownPending = true
-        QueueDispatchSpellWatchers()
-    elseif event == "SPELL_UPDATE_CHARGES" then
+    else
         hasChargesPending = true
-        QueueDispatchSpellWatchers()
     end
-end)
+    QueueDispatchSpellWatchers()
+end
+
+CDM:RegisterEvent("SPELL_UPDATE_COOLDOWN", OnSpellUpdate)
+CDM:RegisterEvent("SPELL_UPDATE_CHARGES", OnSpellUpdate)
 
 local function GetOrCreateOwner(ownerKey, callback)
     local owner = ownerWatches[ownerKey]
@@ -105,7 +97,7 @@ local function RemoveOwnerIfEmpty(ownerKey)
 end
 
 function CDM.WatchSpellState(ownerKey, spellID, callback)
-    if not ownerKey or spellID == nil or type(callback) ~= "function" then
+    if not ownerKey or not CDM.IsSafeNumber(spellID) or type(callback) ~= "function" then
         return false
     end
 
@@ -119,13 +111,13 @@ function CDM.WatchSpellState(ownerKey, spellID, callback)
     local refCount = spellRefCounts[spellID] or 0
     if refCount <= 0 then
         activeSpellCount = activeSpellCount + 1
-        RefreshWatcherEventRegistration()
     end
     spellRefCounts[spellID] = refCount + 1
     return true
 end
 
 function CDM.UnwatchSpellState(ownerKey, spellID)
+    if not CDM.IsSafeNumber(spellID) then return false end
     local owner = ownerWatches[ownerKey]
     if not owner or not owner.spells[spellID] then
         return false
@@ -146,7 +138,6 @@ function CDM.UnwatchSpellState(ownerKey, spellID)
         if activeSpellCount < 0 then
             activeSpellCount = 0
         end
-        RefreshWatcherEventRegistration()
     else
         spellRefCounts[spellID] = refCount
     end
@@ -171,3 +162,5 @@ function CDM.UnwatchAllSpellStates(ownerKey)
         unwatchScratch[i] = nil
     end
 end
+
+CDM.PerfBind("Tracker.spells", DoDispatchSpellWatchers, function(fn) DoDispatchSpellWatchers = fn end)

@@ -33,14 +33,16 @@ function CDM:RegisterEvent(event, handler)
     end
 end
 
-CDM:SetScript("OnEvent", function(self, event, ...)
+local function DispatchEvent(self, event, ...)
+    if self.PerfCount then self.PerfCount(event) end
     local handlers = self.eventHandlers[event]
     if handlers then
         for i = 1, #handlers do
             handlers[i](event, ...)
         end
     end
-end)
+end
+CDM:SetScript("OnEvent", DispatchEvent)
 
 CDM.RefreshCallbacks = {}
 CDM._positionSliderUpdaters = {}
@@ -116,7 +118,7 @@ function CDM:NotifyPositionSliderUpdate(name, x, y, useRawSlider)
 end
 
 local refreshPending = false
-local refreshAll = false
+local refreshAll, deferredFullRefresh = false, false
 local pendingScopes = {}
 local scratchScopes = {}
 local refreshThrottleFrame = CreateFrame("Frame")
@@ -132,6 +134,7 @@ end
 -- Isolated: one erroring entry would otherwise abort the loop and silently stop
 -- every later callback. The error still surfaces via geterrorhandler.
 local function RunEntry(entry)
+    if CDM.PerfCount then CDM.PerfCount("Refresh." .. entry.id) end
     local ok, err = pcall(entry.callback)
     if not ok then
         geterrorhandler()("CDM refresh callback '" .. tostring(entry.id) .. "': " .. tostring(err))
@@ -161,10 +164,17 @@ local function ExecuteRefreshCallbacks()
         scratchScopes = scopeSet
     end
     refreshAll = false
+    if not scopeSet then wipe(pendingScopes) end
     DispatchRefreshCallbacks(scopeSet)
     if scopeSet then
         wipe(scopeSet)
     end
+end
+
+function CDM.BindRefreshPerf()
+    CDM.PerfBind("Refresh.dispatch", ExecuteRefreshCallbacks, function(fn) ExecuteRefreshCallbacks = fn end)
+    CDM.PerfBind("Events.dispatch", DispatchEvent, function(fn) CDM:SetScript("OnEvent", fn) end)
+    CDM.BindRefreshPerf = nil
 end
 
 refreshThrottleFrame:SetScript("OnUpdate", function(self)
@@ -177,32 +187,63 @@ refreshThrottleFrame:SetScript("OnUpdate", function(self)
 end)
 refreshThrottleFrame:Hide()
 
-function CDM:Refresh(...)
-    local n = select("#", ...)
-    if n == 0 then
-        refreshAll = true
-    else
-        for i = 1, n do
-            pendingScopes[select(i, ...)] = true
-        end
-    end
+local function ScheduleRefresh()
     if not refreshPending then
         refreshPending = true
         refreshThrottleFrame:Show()
     end
 end
 
+-- Spec switches and first-time setup must populate the new viewer state
+-- even when the UI loads in combat.
+function CDM:RefreshAllForSetup()
+    deferredFullRefresh = false
+    refreshAll = true
+    ScheduleRefresh()
+end
+
+function CDM:Refresh(...)
+    local n = select("#", ...)
+    if CDM.PerfCount then
+        CDM.PerfCount("Refresh.requests")
+        if n == 0 then
+            local stack = debugstack and debugstack(2, 1, 0)
+            local caller = stack and stack:match("([%w_%-]+%.lua.-:%d+)") or "unknown"
+            CDM.PerfCount("Refresh.caller." .. caller)
+        end
+    end
+    if n == 0 then
+        if CDM.loginFinished and InCombatLockdown() and not refreshAll then
+            deferredFullRefresh = true
+            if CDM.PerfCount then CDM.PerfCount("Refresh.deferred") end
+            return
+        end
+        deferredFullRefresh = false
+        refreshAll = true
+    else
+        for i = 1, n do
+            pendingScopes[select(i, ...)] = true
+        end
+    end
+    ScheduleRefresh()
+end
+
+function CDM:FlushDeferredRefresh()
+    if deferredFullRefresh and not InCombatLockdown() then
+        if CDM.PerfCount then CDM.PerfCount("Refresh.combatExit") end
+        self:RefreshAllForSetup()
+    end
+end
 
 function CDM.IsSafeNumber(value)
-    return value ~= nil
-       and type(value) == "number"
-       and canaccessvalue(value)
+    return canaccessvalue(value) and type(value) == "number"
 end
 
 function CDM.IsOnRealCooldown(spellID, isChargeSpell)
-    if not spellID then return false end
+    if not CDM.IsSafeNumber(spellID) then return false end
     local cdInfo = C_Spell.GetSpellCooldown(spellID)
-    if not cdInfo or not cdInfo.isActive then return false end
+    if issecretvalue(cdInfo) or not cdInfo or issecretvalue(cdInfo.isActive)
+        or not cdInfo.isActive or issecretvalue(cdInfo.isOnGCD) then return false end
     if isChargeSpell then
         return cdInfo.isOnGCD == false
     end

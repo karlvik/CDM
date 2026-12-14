@@ -97,6 +97,7 @@ local function RefreshTrinketData(frame)
     local prevIsOnUse = frame.isOnUse
 
     local itemID = GetInventoryItemID("player", frame.slotID)
+    if issecretvalue(itemID) then return end
     frame.itemID = itemID
 
     if itemID then
@@ -109,7 +110,7 @@ local function RefreshTrinketData(frame)
         if getItemSpell then
             spellName, spellID = getItemSpell(itemID)
         end
-        if spellID then
+        if CDM.IsSafeNumber(spellID) then
             frame.spellID = spellID
             frame.isOnUse = true
         else
@@ -179,13 +180,8 @@ local function UpdateIcon(frame, forceStyle)
         local start, duration, enable = GetInventoryItemCooldown("player", frame.slotID)
         local suppressGCD = not override or override.suppressGCD ~= false
         local minimumDuration = suppressGCD and CDM_C.ITEM_COOLDOWN_GCD_MIN or 0
-        if start and duration and duration > minimumDuration and enable == 1 then
-            local fd = CDM.GetFrameData(frame)
-            if not fd.cdmDurationObj then
-                fd.cdmDurationObj = C_DurationUtil.CreateDuration()
-            end
-            fd.cdmDurationObj:SetTimeFromStart(start, duration)
-            frame.Cooldown:SetCooldownFromDurationObject(fd.cdmDurationObj)
+        if CDM.IsSafeNumber(enable) and enable == 1 and CDM.HasVisibleItemCooldown(start, duration, minimumDuration) then
+            CDM.SetTrackerTimer(frame, start, duration)
             isOnCooldown = true
         else
             frame.Cooldown:Clear()
@@ -198,6 +194,7 @@ local function UpdateIcon(frame, forceStyle)
     if override and override.showAuraOverlay and CDM.IsSafeNumber(auraSpellID)
         and C_UnitAuras and C_UnitAuras.GetPlayerAuraBySpellID then
         local aura = C_UnitAuras.GetPlayerAuraBySpellID(auraSpellID)
+        if issecretvalue(aura) then aura = nil end
         local duration = aura and aura.duration
         local expiration = aura and aura.expirationTime
         if CDM.IsSafeNumber(duration) and CDM.IsSafeNumber(expiration)
@@ -234,7 +231,7 @@ local function UpdateIcon(frame, forceStyle)
     local auraGlow = override and override.auraGlowEnabled and not override.auraDefaultStyle and auraActive
     local glowState = override and override.glowState
     local hasAura = auraActive
-    if (glowState == "active" or glowState == "inactive") and not override.showAuraOverlay then
+    if (glowState == "active" or glowState == "inactive") and not auraActive then
         hasAura = HasPlayerAura(auraSpellID)
     end
     local stateGlow = false
@@ -356,24 +353,22 @@ function CDM:InitializeTrinkets()
 
     AcquireTrinketFrames()
 
-    local updater = CDM.CreateTrackerUpdater({
+    CDM.RegisterTrackerEvents(trinketsTracker, {
         "BAG_UPDATE_DELAYED",
         "PLAYER_EQUIPMENT_CHANGED",
         "PLAYER_ENTERING_WORLD",
         "PLAYER_SPECIALIZATION_CHANGED",
-        "UNIT_AURA",
-    }, function(_, event, arg1)
+    }, "UNIT_AURA", function(event, arg1)
         if event == "PLAYER_EQUIPMENT_CHANGED" then
             if arg1 == TRINKET_SLOT_1 or arg1 == TRINKET_SLOT_2 then
                 trinketsTracker.InvalidateStyle()
                 CDM:UpdateTrinkets()
             end
-        elseif event ~= "UNIT_AURA" or arg1 == "player" then
+        else
             CDM:UpdateTrinkets()
         end
     end)
 
-    CDM.trinketsUpdater = updater
     RegisterTrinketCooldownWatches()
     RegisterTrinketSpellWatches()
 end
@@ -383,27 +378,11 @@ local function EnableTrinkets()
 
     AcquireTrinketFrames()
 
-    local updater = CDM.trinketsUpdater
-    if updater then
-        updater:RegisterEvent("BAG_UPDATE_DELAYED")
-        updater:RegisterEvent("PLAYER_EQUIPMENT_CHANGED")
-        updater:RegisterEvent("PLAYER_ENTERING_WORLD")
-        updater:RegisterEvent("PLAYER_SPECIALIZATION_CHANGED")
-        updater:RegisterEvent("UNIT_AURA")
-    end
     RegisterTrinketCooldownWatches()
     RegisterTrinketSpellWatches()
 end
 
 local function DisableTrinkets()
-    local updater = CDM.trinketsUpdater
-    if updater then
-        updater:UnregisterEvent("BAG_UPDATE_DELAYED")
-        updater:UnregisterEvent("PLAYER_EQUIPMENT_CHANGED")
-        updater:UnregisterEvent("PLAYER_ENTERING_WORLD")
-        updater:UnregisterEvent("PLAYER_SPECIALIZATION_CHANGED")
-        updater:UnregisterEvent("UNIT_AURA")
-    end
     if CDM.UnwatchAllCooldowns then
         CDM.UnwatchAllCooldowns(TRINKETS_COOLDOWN_WATCH_OWNER)
     end
@@ -530,3 +509,5 @@ CDM.OnTrinketsProfileApplied = OnTrinketsProfileApplied
 CDM:RegisterRefreshCallback("trinketSpellSettings", function()
     CDM:UpdateTrinkets(true)
 end, 46, { "CD_DATA" })
+
+CDM.PerfBind("Trinkets.UpdateIcon", UpdateIcon, function(fn) UpdateIcon = fn end)

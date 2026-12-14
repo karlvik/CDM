@@ -74,7 +74,7 @@ local function RegisterPostLoginFontRefresh()
     CDM:RegisterEvent("PLAYER_LOGIN", function()
         CDM.Glow:Initialize()
         C_Timer.After(0, function()
-            CDM:Refresh()
+            CDM:RefreshAllForSetup()
         end)
     end)
 end
@@ -358,7 +358,7 @@ local function SetupZoneTransitionEvents()
             RunVisualSetup()
         end
 
-        C_Timer.After(0.5, function() CDM:Refresh() end)
+        C_Timer.After(0.5, function() CDM:RefreshAllForSetup() end)
     end)
 
     local function OnPixelScaleChanged()
@@ -535,8 +535,10 @@ local function RegisterRefreshCallbacks()
 end
 
 function CDM:OnEnable()
+    if CDM.SetupPerfMethods then CDM.SetupPerfMethods() end
     SLASH_CEDM1 = "/cedm"
     SlashCmdList["CEDM"] = function(message)
+        if CDM.PerfCommand(message) then return end
         if CDM.PrintMirrorStatus and message and message:lower():match("^%s*status%s*$") then
             CDM.PrintMirrorStatus()
             return
@@ -567,6 +569,7 @@ function CDM:OnEnable()
         if isInCombat then
             return
         end
+        self:FlushDeferredRefresh()
         FlushCombatDirtyViewers()
     end)
 end

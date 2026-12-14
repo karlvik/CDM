@@ -27,7 +27,9 @@ end
 
 function CDM:ResolveLiveCooldownSpell(frame)
     local info = frame.GetCooldownInfo and frame:GetCooldownInfo() or frame.cooldownInfo
-    local id = info and (info.overrideSpellID or info.spellID)
+    if IsSecret(info) or not info then return nil end
+    local id = info.overrideSpellID
+    if not self.IsSafeNumber(id) or id <= 0 then id = info.spellID end
     if not self.IsSafeNumber(id) or id <= 0 then return nil end
     local live = FindOverride and FindOverride(id)
     return self.IsSafeNumber(live) and live > 0 and live or id
@@ -52,7 +54,7 @@ end
 
 local function ChargeState(id)
     local info = id and GetSpellCharges(id)
-    if not info then return false, false end
+    if IsSecret(info) or not info then return false, false end
     if IsSecret(info.maxCharges) then return true, true end
     local charge = type(info.maxCharges) == "number" and info.maxCharges > 1
     return charge, charge and (IsSecret(info.isActive) or info.isActive == true)
@@ -124,7 +126,7 @@ function CDM:ApplySpellAppearanceOverrides(frame, vName)
             local _, recharging = ChargeState(id)
             if not recharging then
                 local info = id and GetSpellCooldown(id)
-                hide = info and not IsSecret(info.isOnGCD) and info.isOnGCD == true
+                hide = not IsSecret(info) and info and not IsSecret(info.isOnGCD) and info.isOnGCD == true
             end
         end
         if hide then

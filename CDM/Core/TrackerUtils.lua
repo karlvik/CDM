@@ -425,13 +425,18 @@ function CDM.AnchorToPlayerFrame(container, anchorPoint, offsetX, offsetY, modul
     entry.requestContainerAnchor = containerAnchor
 end
 
-function CDM.CreateTrackerUpdater(events, handler)
-    local updater = CreateFrame("Frame")
-    for _, event in ipairs(events) do
-        updater:RegisterEvent(event)
+-- Register each tracker once. Reconciliation owns the enabled state.
+function CDM.RegisterTrackerEvents(tracker, events, playerEvent, handler)
+    local function Dispatch(event, ...)
+        if tracker.IsEnabled() then handler(event, ...) end
     end
-    updater:SetScript("OnEvent", handler)
-    return updater
+    for _, event in ipairs(events) do CDM:RegisterEvent(event, Dispatch) end
+    local units = CreateFrame("Frame")
+    units:SetScript("OnEvent", function(_, event, ...)
+        if CDM.PerfCount then CDM.PerfCount("Tracker." .. event) end
+        Dispatch(event, ...)
+    end)
+    units:RegisterUnitEvent(playerEvent, "player")
 end
 
 function CDM.CreateTrackerContainer(name)
@@ -464,6 +469,7 @@ end
 
 function CDM.AcquireFromTrackerPool(pool, container, namePrefix, id, opts)
     local frame = table.remove(pool)
+    if CDM.PerfCount then CDM.PerfCount(frame and "Tracker.reused" or "Tracker.created") end
     if frame then
         frame:SetParent(container)
         frame:ClearAllPoints()

@@ -512,7 +512,10 @@ OnUpdate = function(self)
         local durationObject = self.barObj:GetTimerDuration()
         if durationObject then
             local remaining = durationObject:GetRemainingDuration()
-            if CDM.IsSafeNumber(remaining) then
+            if issecretvalue(remaining) then
+                self._cdmLastTimerTenths = nil
+                self.txtObj:SetFormattedText("%.1f", remaining)
+            elseif CDM.IsSafeNumber(remaining) then
                 local tenths = math.floor(remaining * 10 + 0.5)
                 if tenths ~= self._cdmLastTimerTenths then
                     self._cdmLastTimerTenths = tenths
@@ -593,46 +596,56 @@ local function FinishCast(frame)
     FadeOut(frame)
 end
 
-local function RefreshEmpowerTiming(frame)
-    local name, _, _, startTime, endTime, _, _, _, isEmpowered, numStages = UnitChannelInfo("player")
-    if not name then
-        FinishCast(frame)
-        return
-    end
+local IsSecret = issecretvalue
+local IsSafeNumber = CDM.IsSafeNumber
 
-    if isEmpowered and numStages and numStages > 0 then
-        endTime = endTime + (GetUnitEmpowerHoldAtMaxTime("player") or 0)
+-- Leave the duration object in charge when timestamps are restricted.
+local function SetCastTiming(frame, startMS, endMS)
+    frame.curStartTime, frame.curEndTime, frame.cdmTotalDuration = nil, nil, nil
+    if not IsSafeNumber(startMS) or not IsSafeNumber(endMS) then return end
+    if frame.isEmpowered then
+        local hold = GetUnitEmpowerHoldAtMaxTime("player")
+        if IsSecret(hold) then return end
+        endMS = endMS + (hold or 0)
     end
+    if endMS <= startMS then return end
+    frame.curStartTime, frame.curEndTime = startMS / 1000, endMS / 1000
+    frame.cdmTotalDuration = (endMS - startMS) / 1000
+end
 
-    frame.curStartTime = startTime / 1000
-    frame.curEndTime = endTime / 1000
-    frame.cdmTotalDuration = frame.curEndTime - frame.curStartTime
-
-    local duration = UnitEmpoweredChannelDuration("player")
-    if duration then
-        frame.barObj:SetTimerDuration(
-            duration,
-            Enum.StatusBarInterpolation.Immediate,
-            Enum.StatusBarTimerDirection.ElapsedTime
-        )
+local function SetCastSegments(frame, stages)
+    if frame.isEmpowered and frame.cdmTotalDuration and IsSafeNumber(stages) and stages > 0 then
+        local percentages = UnitEmpoweredStagePercentages("player")
+        if not IsSecret(percentages) and percentages then
+            local cumulative = 0
+            for i = 1, stages do
+                local part = percentages[i]
+                if not IsSafeNumber(part) then return HideEmpowerSegments(frame) end
+                cumulative = cumulative + part
+                scratchBoundaries[i] = cumulative
+            end
+            for i = stages + 1, #scratchBoundaries do scratchBoundaries[i] = nil end
+            return SetupEmpowerSegments(frame, stages, scratchBoundaries)
+        end
     end
+    HideEmpowerSegments(frame)
 end
 
 local function RefreshBarData(frame)
-    local name, text, texture, startTime, endTime, notInterruptible, castID, spellID
+    local _, name, text, texture, startTime, endTime, notInterruptible, castID, spellID
     local isChannel, isEmpowered, numStages
 
     name, text, texture, startTime, endTime, _, _, notInterruptible, _, castID = UnitCastingInfo("player")
-    if name then
+    if IsSecret(name) or name then
         isChannel = false
     else
         name, text, texture, startTime, endTime, _, notInterruptible, spellID, isEmpowered, numStages, castID = UnitChannelInfo("player")
-        if name then
+        if IsSecret(name) or name then
             isChannel = true
         end
     end
 
-    if not name then
+    if not IsSecret(name) and not name then
         FinishCast(frame)
         return
     end
@@ -641,6 +654,7 @@ local function RefreshBarData(frame)
         frame:SetScript("OnUpdate", OnUpdate)
     end
 
+    if IsSecret(castID) then castID = nil end
     frame.castID = castID
 
     if frame.iconFrame and CfgVal("castBarShowIcon", false) then
@@ -653,34 +667,14 @@ local function RefreshBarData(frame)
     frame.casting = not isChannel
     frame.channeling = isChannel or false
     frame._cdmLastTimerTenths = nil
-    frame.isEmpowered = isEmpowered or false
+    frame.isEmpowered = not IsSecret(isEmpowered) and isEmpowered == true
     frame.isReverse = isChannel and not frame.isEmpowered
 
-    if isEmpowered and numStages and numStages > 0 then
-        local holdAtMax = GetUnitEmpowerHoldAtMaxTime("player") or 0
-        endTime = endTime + holdAtMax
-
-        local percentages = UnitEmpoweredStagePercentages("player")
-        if percentages then
-            local cumulative = 0
-            for i = 1, numStages do
-                cumulative = cumulative + (percentages[i] or 0)
-                scratchBoundaries[i] = cumulative
-            end
-            for i = numStages + 1, #scratchBoundaries do scratchBoundaries[i] = nil end
-            SetupEmpowerSegments(frame, numStages, scratchBoundaries)
-        end
-    else
-        HideEmpowerSegments(frame)
-    end
-
-    frame.curStartTime = startTime / 1000
-    frame.curEndTime = endTime / 1000
     frame.cachedWidth = frame:GetWidth()
-
-    local totalDuration = frame.curEndTime - frame.curStartTime
-    frame.cdmTotalDuration = totalDuration
-    frame.barObj:SetMinMaxValues(0, totalDuration)
+    SetCastTiming(frame, startTime, endTime)
+    SetCastSegments(frame, numStages)
+    frame.barObj:SetMinMaxValues(0, frame.cdmTotalDuration or 1)
+    frame.txtObj:SetText("")
 
     local duration
     if frame.isEmpowered then
@@ -698,23 +692,24 @@ local function RefreshBarData(frame)
     end
 
     local castState
-    if notInterruptible then
+    if not IsSecret(notInterruptible) and notInterruptible then
         castState = CAST_STATE_NONBREAKABLE
-    elseif isChannel and not isEmpowered then
+    elseif frame.isReverse then
         castState = CAST_STATE_CHANNEL
     else
         castState = CAST_STATE_NORMAL
     end
     ApplyBarTexture(frame, castState)
 
-    if frame.isEmpowered then
+    if (frame.empowerActiveCount or 0) > 0 then
         frame.barObj:SetStatusBarColor(0, 0, 0, 0)
     end
 
     if frame.cdmShowSpellName ~= false then
-        local displayName = text or name
+        local displayName = text
+        if not IsSecret(text) and not text then displayName = name end
         local mc = frame.cdmNameMaxChars
-        if mc and mc > 0 and displayName and #displayName > mc then
+        if mc and mc > 0 and not IsSecret(displayName) and displayName and #displayName > mc then
             displayName = displayName:sub(1, mc) .. "..."
         end
         frame.spellName:SetText(displayName)
@@ -737,7 +732,7 @@ local function RefreshBarData(frame)
         UpdateEmpowerFill(frame)
     end
 
-    if frame.isReverse then
+    if frame.isReverse and frame.cdmTotalDuration then
         Ticks.Update(frame, spellID, frame.curStartTime, frame.curEndTime, castID)
     else
         Ticks.Hide(frame)
@@ -921,7 +916,7 @@ local castBarEvents = {
     "UNIT_SPELLCAST_EMPOWER_UPDATE",
 }
 
-local blizzardCastBarDisabled = false
+local hookedPlayerBar, hiddenAlpha, pendingVisibility
 
 local function EnableCastBar(frame)
     for _, event in ipairs(castBarEvents) do
@@ -954,37 +949,46 @@ local function DisableCastBar(frame)
     end
 end
 
-function CDM:DisableBlizzardPlayerCastBar()
-    if blizzardCastBarDisabled then
-        return true
+-- Keep Blizzard's events intact so switching profiles can restore the bar.
+local function SyncBlizzardBar(bar)
+    if InCombatLockdown() and bar:IsProtected() then
+        pendingVisibility = true
+        return
     end
-    if not CfgVal("hideBlizzardCastBar", true) or not PlayerCastingBarFrame then
-        return false
+    pendingVisibility = nil
+    if CfgVal("hideBlizzardCastBar", true) then
+        if hiddenAlpha == nil then
+            local alpha = bar:GetAlpha()
+            hiddenAlpha = IsSafeNumber(alpha) and alpha or 1
+        end
+        bar:SetAlpha(0)
+    elseif hiddenAlpha ~= nil then
+        bar:SetAlpha(hiddenAlpha)
+        hiddenAlpha = nil
     end
-
-    PlayerCastingBarFrame:UnregisterAllEvents()
-    PlayerCastingBarFrame:Hide()
-
-    -- Prevent other addons (oUF, EllesmereUI, etc.) from re-registering events
-    hooksecurefunc(PlayerCastingBarFrame, "RegisterEvent", function(self)
-        if blizzardCastBarDisabled then
-            self:UnregisterAllEvents()
-        end
-    end)
-    hooksecurefunc(PlayerCastingBarFrame, "RegisterUnitEvent", function(self)
-        if blizzardCastBarDisabled then
-            self:UnregisterAllEvents()
-        end
-    end)
-    hooksecurefunc(PlayerCastingBarFrame, "Show", function(self)
-        if blizzardCastBarDisabled then
-            self:Hide()
-        end
-    end)
-
-    blizzardCastBarDisabled = true
-    return true
 end
+
+function CDM:DisableBlizzardPlayerCastBar()
+    local bar = PlayerCastingBarFrame
+    if not bar then return false end
+    if hookedPlayerBar ~= bar then
+        if InCombatLockdown() then pendingVisibility = true; return false end
+        hookedPlayerBar = bar
+        bar:HookScript("OnShow", SyncBlizzardBar)
+        -- The native fade can reset alpha after OnShow.
+        hooksecurefunc(bar, "SetAlpha", function(self, alpha)
+            if hiddenAlpha and IsSafeNumber(alpha) and alpha > 0 and CfgVal("hideBlizzardCastBar", true) then
+                SyncBlizzardBar(self)
+            end
+        end)
+    end
+    SyncBlizzardBar(bar)
+    return hiddenAlpha ~= nil
+end
+
+CDM:RegisterCombatStateHandler(function(combat)
+    if not combat and pendingVisibility then CDM:DisableBlizzardPlayerCastBar() end
+end)
 
 function CDM:CreatePlayerCastBar()
     if self.castBarFrame then return end
@@ -1068,6 +1072,7 @@ function CDM:CreatePlayerCastBar()
     end
 
     f:SetScript("OnEvent", function(frame, event, unit, a, b, c, d, e)
+        if CDM.PerfCount then CDM.PerfCount("Cast." .. event) end
         if event == "UNIT_SPELLCAST_START"
             or event == "UNIT_SPELLCAST_CHANNEL_START"
             or event == "UNIT_SPELLCAST_EMPOWER_START" then
@@ -1080,7 +1085,7 @@ function CDM:CreatePlayerCastBar()
 
         elseif event == "UNIT_SPELLCAST_INTERRUPTED" then
             -- (unit, castGUID, spellID, interruptedBy, castBarID) -> d = castBarID
-            if frame.castID and d and frame.castID ~= d then return end
+            if frame.castID and not IsSecret(d) and d and frame.castID ~= d then return end
             FinishCast(frame)
 
         elseif event == "UNIT_SPELLCAST_DELAYED" then
@@ -1088,16 +1093,11 @@ function CDM:CreatePlayerCastBar()
 
         elseif event == "UNIT_SPELLCAST_CHANNEL_UPDATE"
             or event == "UNIT_SPELLCAST_EMPOWER_UPDATE" then
-            if frame.isEmpowered then
-                RefreshEmpowerTiming(frame)
-                UpdateEmpowerFill(frame)
-            else
-                RefreshBarData(frame)
-            end
+            RefreshBarData(frame)
 
         elseif event == "UNIT_SPELLCAST_INTERRUPTIBLE"
             or event == "UNIT_SPELLCAST_NOT_INTERRUPTIBLE" then
-            if frame.curEndTime then
+            if frame.casting or frame.channeling then
                 local isChannel = frame.channeling
                 local notInterruptible = (event == "UNIT_SPELLCAST_NOT_INTERRUPTIBLE")
                 local castState
@@ -1109,7 +1109,7 @@ function CDM:CreatePlayerCastBar()
                     castState = CAST_STATE_NORMAL
                 end
                 ApplyBarTexture(frame, castState)
-                if frame.isEmpowered then
+                if (frame.empowerActiveCount or 0) > 0 then
                     frame.barObj:SetStatusBarColor(0, 0, 0, 0)
                 end
             end
@@ -1171,3 +1171,11 @@ CDM:RegisterRefreshCallback("playerCastBar", function()
 end, 55, { "STYLE", "LAYOUT" })
 
 CDM.ResolveResourcesAnchor = ResolveResourcesAnchor
+
+CDM.PerfBind("Cast.RefreshBarData", RefreshBarData, function(fn) RefreshBarData = fn end)
+
+CDM.PerfBind("Cast.OnUpdate", OnUpdate, function(fn)
+    local frame = CDM.castBarFrame
+    if frame and frame:GetScript("OnUpdate") == OnUpdate then frame:SetScript("OnUpdate", fn) end
+    OnUpdate = fn
+end)

@@ -622,6 +622,9 @@ function CDM.SyncCooldownMirrors(viewer)
         local info = Plain(source.cooldownInfo)
         if id and info then
             local frame = state.icons[id]
+            if CDM.PerfCount then
+                CDM.PerfCount(not frame and "Mirror.created" or (state.active[frame] == source and "Mirror.retained" or "Mirror.reused"))
+            end
             if not frame then
                 frame = CreateIcon(state, id)
                 state.icons[id] = frame
@@ -795,3 +798,9 @@ CDM:RegisterEvent("PLAYER_ENTERING_WORLD", Recover)
 CDM:RegisterCombatStateHandler(function(inCombat)
     if not inCombat then Recover() end
 end)
+
+CDM.PerfBind("Mirror.UpdateTimer", UpdateTimer, function(fn) UpdateTimer = fn end)
+CDM.PerfBind("Mirror.UpdateCount", UpdateCount, function(fn) UpdateCount = fn end)
+CDM.PerfBind("Mirror.SyncBuffData", SyncBuffData, function(fn) SyncBuffData = fn end)
+CDM.PerfBind("Mirror.SetBuffTimer", SetBuffTimer, function(fn) SetBuffTimer = fn end)
+CDM.PerfBind("Mirror.MirrorDesaturation", MirrorDesaturation, function(fn) MirrorDesaturation = fn end)

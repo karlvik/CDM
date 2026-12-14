@@ -8,7 +8,6 @@ local pairs = pairs
 local next = next
 local type = type
 
-local watcherFrame = CreateFrame("Frame")
 local evaluatePending = false
 local dispatchFrame = CreateFrame("Frame")
 dispatchFrame:Hide()
@@ -20,25 +19,38 @@ local slotWatches = {}
 local unwatchItemScratch = {}
 local unwatchSlotScratch = {}
 
-local function NormalizeCooldown(startTime, duration, enable)
-    return startTime or 0, duration or 0, enable or 0
+local IsSecret = issecretvalue
+local IsSafeNumber = CDM.IsSafeNumber
+
+function CDM.HasVisibleItemCooldown(startTime, duration, minimum)
+    return IsSafeNumber(startTime) and IsSafeNumber(duration)
+        and duration > (minimum or CDM.CONST.ITEM_COOLDOWN_GCD_MIN)
+end
+
+function CDM.SetTrackerTimer(frame, startTime, duration)
+    local fd = CDM.GetFrameData(frame)
+    if not fd.cdmDurationObj then fd.cdmDurationObj = C_DurationUtil.CreateDuration() end
+    fd.cdmDurationObj:SetTimeFromStart(startTime, duration)
+    frame.Cooldown:SetCooldownFromDurationObject(fd.cdmDurationObj)
 end
 
 local function PopulateCooldownState(watch, startTime, duration, enable)
-    startTime, duration, enable = NormalizeCooldown(startTime, duration, enable)
+    -- Restricted samples cannot be compared. Notify listeners on each bag
+    -- cooldown event and distinguish unknown timing from a ready item.
+    if IsSecret(startTime) or IsSecret(duration) or IsSecret(enable) then
+        watch.startTime, watch.duration, watch.enable = nil, nil, nil
+        watch.isActive, watch.readyTime = nil, nil
+        return true
+    end
+    startTime, duration, enable = startTime or 0, duration or 0, enable or 0
+    if watch.startTime == startTime and watch.duration == duration and watch.enable == enable then
+        return false
+    end
     watch.startTime = startTime
     watch.duration = duration
     watch.enable = enable
     watch.isActive = (enable == 1 and startTime > 0 and duration > 0)
     watch.readyTime = watch.isActive and (startTime + duration) or nil
-end
-
-local function UpdateCooldownStateIfChanged(watch, startTime, duration, enable)
-    startTime, duration, enable = NormalizeCooldown(startTime, duration, enable)
-    if watch.startTime == startTime and watch.duration == duration and watch.enable == enable then
-        return false
-    end
-    PopulateCooldownState(watch, startTime, duration, enable)
     return true
 end
 
@@ -54,7 +66,7 @@ local function EvaluateItemWatches()
     end
 
     for itemID, watch in pairs(itemWatches) do
-        if UpdateCooldownStateIfChanged(watch, getItemCooldown(itemID)) then
+        if PopulateCooldownState(watch, getItemCooldown(itemID)) then
             NotifyWatchCallbacks("item", itemID, watch)
         end
     end
@@ -66,7 +78,7 @@ local function EvaluateSlotWatches()
     end
 
     for slotID, watch in pairs(slotWatches) do
-        if UpdateCooldownStateIfChanged(watch, getInventoryItemCooldown("player", slotID)) then
+        if PopulateCooldownState(watch, getInventoryItemCooldown("player", slotID)) then
             NotifyWatchCallbacks("slot", slotID, watch)
         end
     end
@@ -96,19 +108,7 @@ local function QueueEvaluateCooldownWatches()
     dispatchFrame:Show()
 end
 
-watcherFrame:SetScript("OnEvent", function(_, event)
-    if event == "BAG_UPDATE_COOLDOWN" then
-        QueueEvaluateCooldownWatches()
-    end
-end)
-
-local function RefreshWatcherEventRegistration()
-    if activeTargetCount > 0 then
-        watcherFrame:RegisterEvent("BAG_UPDATE_COOLDOWN")
-    else
-        watcherFrame:UnregisterEvent("BAG_UPDATE_COOLDOWN")
-    end
-end
+CDM:RegisterEvent("BAG_UPDATE_COOLDOWN", QueueEvaluateCooldownWatches)
 
 local function GetOrCreateOwnerTargets(ownerKey)
     local owner = ownerTargets[ownerKey]
@@ -155,7 +155,7 @@ local function CreateWatchAndPrime(kind, id)
 end
 
 local function WatchTarget(watches, kind, ownerKey, id, callback)
-    if not ownerKey or id == nil or type(callback) ~= "function" then
+    if not ownerKey or not CDM.IsSafeNumber(id) or type(callback) ~= "function" then
         return false
     end
 
@@ -164,7 +164,6 @@ local function WatchTarget(watches, kind, ownerKey, id, callback)
         watch = CreateWatchAndPrime(kind, id)
         watches[id] = watch
         activeTargetCount = activeTargetCount + 1
-        RefreshWatcherEventRegistration()
     end
 
     local hadOwner = (watch.callbacks[ownerKey] ~= nil)
@@ -206,7 +205,6 @@ local function UnwatchTarget(watches, kind, ownerKey, id)
         if activeTargetCount < 0 then
             activeTargetCount = 0
         end
-        RefreshWatcherEventRegistration()
     end
 
     return true
@@ -249,3 +247,5 @@ function CDM.UnwatchAllCooldowns(ownerKey)
         unwatchSlotScratch[i] = nil
     end
 end
+
+CDM.PerfBind("Tracker.items", DoEvaluateCooldownWatches, function(fn) DoEvaluateCooldownWatches = fn end)

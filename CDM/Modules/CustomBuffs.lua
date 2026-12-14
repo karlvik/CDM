@@ -252,12 +252,7 @@ local function ActivateCustomBuff(spellID, config, overrideStartTime)
     local startTime = overrideStartTime or GetTime()
     local duration = config.duration
 
-    local fd = CDM.GetFrameData(frame)
-    if not fd.cdmDurationObj then
-        fd.cdmDurationObj = C_DurationUtil.CreateDuration()
-    end
-    fd.cdmDurationObj:SetTimeFromStart(startTime, duration)
-    frame.Cooldown:SetCooldownFromDurationObject(fd.cdmDurationObj)
+    CDM.SetTrackerTimer(frame, startTime, duration)
     frame.Cooldown:SetScript("OnCooldownDone", function()
         DeactivateCustomBuff(spellID)
     end)
@@ -304,6 +299,7 @@ DeactivateCustomBuff = function(spellID)
 end
 
 local function OnSpellCastSucceeded(event, unit, castGUID, spellID)
+    if not CDM.IsSafeNumber(spellID) then return end
     local config = CDM.db.customBuffRegistry and CDM.db.customBuffRegistry[spellID]
     if not config or config.triggerType then return end
 
@@ -333,16 +329,18 @@ local function OnGlowHide(event, spellID)
     DeactivateCustomBuff(374968)
 end
 
-local function ActivateBloodlustFromDebuff(aura, lustBuffID, requireWithinWindow)
+local function ActivateBloodlustFromDebuff(aura, lustBuffID)
     local config = CDM.db.customBuffRegistry and CDM.db.customBuffRegistry[2825]
     if not config then return end
     if CB.activeBuffs[2825] then return end
 
+    if not CDM.IsSafeNumber(aura.expirationTime) or issecretvalue(aura.duration) then return end
     local dur = aura.duration
     if not dur or dur <= 0 then dur = 600 end
     local appliedTime = aura.expirationTime - dur
 
-    if requireWithinWindow and (GetTime() - appliedTime) >= 40 then return end
+    local age = GetTime() - appliedTime
+    if age < 0 or age >= config.duration then return end
 
     ActivateCustomBuff(2825, config, appliedTime)
     local frame = CB.iconFrames[2825]
@@ -354,8 +352,8 @@ end
 local function SeedBloodlust()
     for debuffID, lustBuffID in pairs(BLOODLUST_DEBUFFS) do
         local aura = GetPlayerAuraBySpellID(debuffID)
-        if aura and aura.auraInstanceID and aura.expirationTime then
-            ActivateBloodlustFromDebuff(aura, lustBuffID, true)
+        if not issecretvalue(aura) and aura then
+            ActivateBloodlustFromDebuff(aura, lustBuffID)
             return
         end
     end
@@ -571,27 +569,23 @@ local function OnPlayerDead()
     end
 end
 
-local CUSTOM_BUFF_EVENTS = {
-    UNIT_SPELLCAST_SUCCEEDED        = OnSpellCastSucceeded,
-    UNIT_SPELLCAST_SENT             = OnSpellCastSent,
-    UNIT_AURA                       = OnBloodlustAura,
-    SPELL_ACTIVATION_OVERLAY_GLOW_SHOW = OnGlowShow,
-    SPELL_ACTIVATION_OVERLAY_GLOW_HIDE = OnGlowHide,
-    PLAYER_DEAD                     = OnPlayerDead,
-}
-
+local playerEvents
 function CDM:InitializeCustomBuffs()
-    local eventFrame = CreateFrame("Frame")
-    eventFrame:SetScript("OnEvent", function(_, event, ...)
-        local fn = CUSTOM_BUFF_EVENTS[event]
-        if fn then fn(event, ...) end
+    if playerEvents then return end
+    local handlers = {
+        UNIT_SPELLCAST_SUCCEEDED = OnSpellCastSucceeded,
+        UNIT_SPELLCAST_SENT = OnSpellCastSent,
+        UNIT_AURA = OnBloodlustAura,
+    }
+    playerEvents = CreateFrame("Frame")
+    playerEvents:SetScript("OnEvent", function(_, event, ...)
+        if CDM.PerfCount then CDM.PerfCount("CustomBuff." .. event) end
+        handlers[event](event, ...)
     end)
-    eventFrame:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player")
-    eventFrame:RegisterUnitEvent("UNIT_SPELLCAST_SENT", "player")
-    eventFrame:RegisterUnitEvent("UNIT_AURA", "player")
-    eventFrame:RegisterEvent("SPELL_ACTIVATION_OVERLAY_GLOW_SHOW")
-    eventFrame:RegisterEvent("SPELL_ACTIVATION_OVERLAY_GLOW_HIDE")
-    eventFrame:RegisterEvent("PLAYER_DEAD")
+    for event in pairs(handlers) do playerEvents:RegisterUnitEvent(event, "player") end
+    self:RegisterEvent("SPELL_ACTIVATION_OVERLAY_GLOW_SHOW", OnGlowShow)
+    self:RegisterEvent("SPELL_ACTIVATION_OVERLAY_GLOW_HIDE", OnGlowHide)
+    self:RegisterEvent("PLAYER_DEAD", OnPlayerDead)
 
     RebuildGlowFilters()
     self:RegisterTalentDataHandler(RebuildGlowFilters)
@@ -600,3 +594,6 @@ end
 CDM:RegisterRefreshCallback("customBuffs", function()
     CDM:UpdateCustomBuffs()
 end, 50, { "BUFF_DATA", "LAYOUT", "STYLE" })
+
+CDM.PerfBind("CustomBuffs.SeedBloodlust", SeedBloodlust, function(fn) SeedBloodlust = fn end)
+CDM.PerfBind("CustomBuffs.ActivateCustomBuff", ActivateCustomBuff, function(fn) ActivateCustomBuff = fn end)

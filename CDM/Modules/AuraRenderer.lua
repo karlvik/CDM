@@ -9,6 +9,10 @@ local After = C_Timer.After
 local type, pairs, ipairs = type, pairs, ipairs
 local records, pending, batch = {}, {}, {}
 local scheduled, positions, restyle
+local Schedule
+local clock = GetTimePreciseSec or GetTime
+local creationDeadline
+local CREATION_BUDGET = 0.0015
 local format = CDM.AuraFormats
 local playerFilters = { "HELPFUL" }
 local targetFilters = { "HARMFUL|PLAYER", "HELPFUL|PLAYER" }
@@ -276,6 +280,7 @@ local function CreateSlot(record, ids, unit)
     proxy:SetFrameLevel(record.rect:GetFrameLevel() + 1)
     Place(record)
     local container = CreateFrame("AuraContainer", nil, proxy, "CustomAuraContainerTemplate")
+    if CDM.PerfCount then CDM.PerfCount("Aura.containerCreated") end
     record.container = container
     container:ClearAllPoints()
     container:SetSize(1, 1)
@@ -371,6 +376,7 @@ local function Sync(frame, rebuild)
                 return
             end
         else
+            if CDM.PerfCount then CDM.PerfCount("Aura.rebuild") end
             Release(record)
         end
     end
@@ -381,6 +387,16 @@ local function Sync(frame, rebuild)
         if not frame:IsVisible() or frame:GetEffectiveAlpha() == 0 then
             record.waiting = true
             record.enabled = false
+            return
+        end
+        -- Yield only new native bindings. Existing timers, visibility and
+        -- movement continue in this flush, even when creation is expensive.
+        if creationDeadline and clock() >= creationDeadline then
+            record.enabled = false
+            StandDown(record)
+            pending[frame] = pending[frame] or true
+            Schedule()
+            if CDM.PerfCount then CDM.PerfCount("Aura.creationQueued") end
             return
         end
         local ids = {}
@@ -400,6 +416,7 @@ local function Sync(frame, rebuild)
         record.barType = cfg and cfg.barType
         record.maxStacks = cfg and cfg.maxStacks
         record.stack = record.barType == "stack"
+        if not creationDeadline then creationDeadline = clock() + CREATION_BUDGET end
         record.building = true
         local ok, err = pcall(CreateSlot, record, ids, unit)
         record.building = nil
@@ -416,7 +433,9 @@ local function Sync(frame, rebuild)
 end
 
 local function Flush()
+    creationDeadline = nil
     scheduled = false
+    if CDM.PerfCount and restyle then CDM.PerfCount("Aura.fullRestyle") end
     local rebuild, move = restyle, positions
     restyle, positions = nil, nil
     -- Hooks fired by this batch enqueue work for the next frame. Never
@@ -453,7 +472,7 @@ local function Flush()
     end
 end
 
-local function Schedule()
+Schedule = function()
     if scheduled then return end
     scheduled = true
     After(0, Flush)
@@ -573,3 +592,8 @@ CDM:RegisterEvent("PLAYER_TARGET_CHANGED", function()
         end
     end
 end)
+
+CDM.PerfBind("Aura.Flush", Flush, function(fn) Flush = fn end)
+CDM.PerfBind("Aura.Sync", Sync, function(fn) Sync = fn end)
+CDM.PerfBind("Aura.Place", Place, function(fn) Place = fn end)
+CDM.PerfBind("Aura.CreateSlot", CreateSlot, function(fn) CreateSlot = fn end)

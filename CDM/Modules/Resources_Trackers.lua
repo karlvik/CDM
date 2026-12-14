@@ -30,7 +30,6 @@ local LCG = LibStub("LibCustomGlow-1.0", true)
 local POWER_TYPES = res.POWER_TYPES
 local CUSTOM_POWER_TYPES = res.CUSTOM_POWER_TYPES
 local SetStatusBarColorIfChanged = res.SetStatusBarColorIfChanged
-local UpdateBarPositions = res.UpdateBarPositions
 local GetPowerColor = res.GetPowerColor
 
 local DEVOURER_BASE_SOULS_MAX = 50
@@ -519,7 +518,7 @@ end
 function CDM:NotifyBuffFrameSpellID(frame, spellID)
     if not res.GetIsEnabled() or res.GetCurrentSpecID() ~= 73 then return end
 
-    if spellID == IGNORE_PAIN_SPELL_ID then
+    if IsSafeNumber(spellID) and spellID == IGNORE_PAIN_SPELL_ID then
         ignorePainFrame = frame
         local frameData = CDM.GetFrameData(frame)
         if not frameData.cdmIgnorePainHooked then
@@ -1055,7 +1054,7 @@ local function ReseedMageChargesAfterTalentChange()
     end
 
     if needsLayout then
-        UpdateBarPositions()
+        res.UpdateBarPositions()
         return
     end
 
@@ -1604,7 +1603,7 @@ local function OnDevourerUnitAura(event, unit)
 
     local nowInVoidMeta = devourerVoidMetaInstanceID ~= nil
     if nowInVoidMeta ~= wasInVoidMeta then
-        UpdateBarPositions()
+        res.UpdateBarPositions()
         return
     end
 
@@ -1619,7 +1618,7 @@ local function OnDevourerSpellsChanged()
 end
 
 local function OnGuardianSpellCastSucceeded(event, unit, castGUID, spellID)
-    if res.GetCurrentSpecID() ~= 104 then return end
+    if res.GetCurrentSpecID() ~= 104 or not IsSafeNumber(spellID) then return end
 
     if spellID == IRONFUR_SPELL_ID then
         local now = GetTime()

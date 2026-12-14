@@ -47,7 +47,7 @@ local function CountActiveItemFrames(systemFrame)
         return 0
     end
     local count = 0
-    for _ in systemFrame.itemFramePool:EnumerateActive() do
+    for _ in CDM.EnumerateViewerFrames(systemFrame) do
         count = count + 1
     end
     return count

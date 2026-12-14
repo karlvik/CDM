@@ -9,6 +9,8 @@ local CUSTOMCD_SPELL_WATCH_OWNER = "CDM_CustomCDs_Spells"
 local GetSpellChargeDuration = C_Spell.GetSpellChargeDuration
 local GetSpellCooldownDuration = C_Spell.GetSpellCooldownDuration
 local GetSpellCharges = C_Spell.GetSpellCharges
+local IsSecret = issecretvalue
+local IsSafeNumber = CDM.IsSafeNumber
 local GetSpellTexture = C_Spell.GetSpellTexture
 local GetContainerItemCooldown = C_Container.GetItemCooldown
 local GetItemCount = C_Item.GetItemCount
@@ -122,10 +124,11 @@ end
 -- variants) and records which of the two is the active one for cooldown queries.
 local function GetItemDisplayCount(entry)
     local count = GetItemCount(entry.id, false, true)
+    if IsSecret(count) then return count end
     entry._activeItemID = entry.id
     if (not count or count <= 0) and entry.alternateItemID then
         local altCount = GetItemCount(entry.alternateItemID, false, true)
-        if altCount and altCount > 0 then
+        if IsSecret(altCount) or (altCount and altCount > 0) then
             entry._activeItemID = entry.alternateItemID
             return altCount
         end
@@ -175,19 +178,18 @@ local function IsSpellTrackedByViewer(spellID)
         and Enum and Enum.CooldownViewerCategory) then
         return false
     end
-    local IsSafeNumber = CDM.IsSafeNumber
     for _, cat in ipairs(CDM_C.VIEWER_CATEGORIES_COOLDOWN) do
         local cooldownIDs = C_CooldownViewer.GetCooldownViewerCategorySet(cat, true)
-        if cooldownIDs then
+        if not IsSecret(cooldownIDs) and cooldownIDs then
             for _, cdID in ipairs(cooldownIDs) do
                 local info = C_CooldownViewer.GetCooldownViewerCooldownInfo(cdID)
-                if info then
+                if not IsSecret(info) and info then
                     if (IsSafeNumber(info.spellID) and info.spellID == spellID)
                         or (IsSafeNumber(info.overrideSpellID) and info.overrideSpellID == spellID)
                         or (IsSafeNumber(info.overrideTooltipSpellID) and info.overrideTooltipSpellID == spellID) then
                         return true
                     end
-                    if info.linkedSpellIDs then
+                    if not IsSecret(info.linkedSpellIDs) and info.linkedSpellIDs then
                         for _, lid in ipairs(info.linkedSpellIDs) do
                             if IsSafeNumber(lid) and lid == spellID then
                                 return true
@@ -215,7 +217,7 @@ local function EntryIsAvailable(entry)
         end
 
         local count = GetItemDisplayCount(entry)
-        if count > 0 then
+        if IsSecret(count) or count > 0 then
             return true
         end
         if entry.requiresWarlockAccess and not PlayerHasWarlockAccess() then
@@ -341,14 +343,13 @@ local function ReleaseEntryFrame(entry)
     CDM.ReleaseToTrackerPool(customTracker._iconFramePool, frame, ResetCustomTrackerFrame)
 end
 
-local function HasVisibleItemCooldown(startTime, duration)
-    return startTime and duration and duration > CDM_C.ITEM_COOLDOWN_GCD_MIN
-end
+local HasVisibleItemCooldown = CDM.HasVisibleItemCooldown
 
 OnCustomCooldownDone = function(frame)
     local entry = frame and frame.cdmCustomEntry
     local itemID = entry and (entry._activeItemID or entry.id)
-    local startTime, duration = itemID and GetContainerItemCooldown(itemID)
+    local startTime, duration
+    if itemID then startTime, duration = GetContainerItemCooldown(itemID) end
     local spellDuration = entry and entry.itemSpellID
         and GetSpellCooldownDuration(entry.itemSpellID)
     local spellCooldownActive = spellDuration and CDM.IsOnRealCooldown(entry.itemSpellID, false)
@@ -384,49 +385,28 @@ local function UpdateIcon(frame)
         local queryItemID = (entry and entry._activeItemID) or itemID
         local inCombatLockout = IsEntryCombatLockedOut(entry)
 
-        if itemSpellID then
-            local realDur = GetSpellCooldownDuration(itemSpellID)
-            local itemCdStart, itemCdDuration = GetContainerItemCooldown(queryItemID)
-
-            desatDurationObject = realDur
-            desatSpellID = itemSpellID
-
-            if HasVisibleItemCooldown(itemCdStart, itemCdDuration) then
-                local fd = CDM.GetFrameData(frame)
-                if not fd.cdmDurationObj then
-                    fd.cdmDurationObj = C_DurationUtil.CreateDuration()
-                end
-                fd.cdmDurationObj:SetTimeFromStart(itemCdStart, itemCdDuration)
-                frame.Cooldown:SetCooldownFromDurationObject(fd.cdmDurationObj)
-                itemCooldownActive = true
-            elseif realDur then
-                frame.Cooldown:SetCooldownFromDurationObject(realDur)
-            else
-                frame.Cooldown:Clear()
-            end
-        else
-            local startTime, durationSeconds = GetContainerItemCooldown(queryItemID)
-            if HasVisibleItemCooldown(startTime, durationSeconds) then
-                local fd = CDM.GetFrameData(frame)
-                if not fd.cdmDurationObj then
-                    fd.cdmDurationObj = C_DurationUtil.CreateDuration()
-                end
-                fd.cdmDurationObj:SetTimeFromStart(startTime, durationSeconds)
-                frame.Cooldown:SetCooldownFromDurationObject(fd.cdmDurationObj)
-                itemCooldownActive = true
-            else
-                frame.Cooldown:Clear()
-            end
-        end
-
-        -- The cooldown of combat-lockout items (Healthstone) only starts once
-        -- combat ends; show the icon desaturated with no timer until then.
+        local startTime, duration = GetContainerItemCooldown(queryItemID)
         if inCombatLockout then
+            -- Healthstones begin their actual cooldown after combat.
             frame.Cooldown:Clear()
             itemCooldownActive = true
+        elseif HasVisibleItemCooldown(startTime, duration) then
+            CDM.SetTrackerTimer(frame, startTime, duration)
+            itemCooldownActive = true
+        else
+            desatSpellID = itemSpellID
+            desatDurationObject = itemSpellID and GetSpellCooldownDuration(itemSpellID)
+            if desatDurationObject then
+                frame.Cooldown:SetCooldownFromDurationObject(desatDurationObject)
+            else
+                frame.Cooldown:Clear()
+            end
         end
 
-        if itemCount and itemCount > 0 then
+        if IsSecret(itemCount) then
+            hasCharges = true
+            chargeValue = TruncateWhenZero(itemCount)
+        elseif itemCount and itemCount > 0 then
             hasCharges = true
             chargeValue = itemCount
         end
@@ -436,7 +416,8 @@ local function UpdateIcon(frame)
         local chargeDur = GetSpellChargeDuration(effectiveID)
         local scd = GetSpellCooldownDuration(effectiveID)
         local chargeInfo = GetSpellCharges(effectiveID)
-        local isChargeSpell = chargeInfo and chargeInfo.maxCharges and chargeInfo.maxCharges > 1
+        local isChargeSpell = not IsSecret(chargeInfo) and chargeInfo and (IsSecret(chargeInfo.maxCharges)
+            or (CDM.IsSafeNumber(chargeInfo.maxCharges) and chargeInfo.maxCharges > 1))
 
         desatDurationObject = scd
         desatSpellID = effectiveID
@@ -449,7 +430,7 @@ local function UpdateIcon(frame)
             frame.Cooldown:Clear()
         end
 
-        if isChargeSpell and chargeInfo.currentCharges then
+        if isChargeSpell and (IsSecret(chargeInfo.currentCharges) or CDM.IsSafeNumber(chargeInfo.currentCharges)) then
             hasCharges = true
             chargeValue = TruncateWhenZero(chargeInfo.currentCharges)
         end
@@ -460,7 +441,9 @@ local function UpdateIcon(frame)
             frame.Icon:SetDesaturation(1)
         elseif desatDurationObject and desatDurationObject.EvaluateRemainingDuration then
             if CDM.IsOnRealCooldown(desatSpellID, desatIsChargeSpell) then
-                frame.Icon:SetDesaturation(desatDurationObject:EvaluateRemainingDuration(DesaturationCurve, Enum.DurationTimeModifier.RealTime) or 0)
+                local amount = desatDurationObject:EvaluateRemainingDuration(DesaturationCurve, Enum.DurationTimeModifier.RealTime)
+                if not IsSecret(amount) and amount == nil then amount = 0 end
+                frame.Icon:SetDesaturation(amount)
             else
                 frame.Icon:SetDesaturation(0)
             end
@@ -503,8 +486,12 @@ local function RegisterCustomWatches()
         if entry.isItem then
             if entry.itemSpellID and CDM.WatchSpellState then
                 CDM.WatchSpellState(CUSTOMCD_SPELL_WATCH_OWNER, entry.itemSpellID, OnCustomSpellWatchChanged)
-            elseif CDM.WatchItemCooldown then
+            end
+            if CDM.WatchItemCooldown then
                 CDM.WatchItemCooldown(CUSTOMCD_COOLDOWN_WATCH_OWNER, entry.id, OnCustomCooldownWatchChanged)
+                if entry.alternateItemID then
+                    CDM.WatchItemCooldown(CUSTOMCD_COOLDOWN_WATCH_OWNER, entry.alternateItemID, OnCustomCooldownWatchChanged)
+                end
             end
         elseif CDM.WatchSpellState then
             CDM.WatchSpellState(CUSTOMCD_SPELL_WATCH_OWNER, entry.id, OnCustomSpellWatchChanged)
@@ -528,7 +515,7 @@ local function RebuildCustomEntries()
             local resolvedSpellID = storedEntry.spellID or (behavior and behavior.spellID)
             if storedEntry.isItem and not resolvedSpellID then
                 local _, s = C_Item.GetItemSpell(storedEntry.id)
-                resolvedSpellID = s
+                if IsSafeNumber(s) then resolvedSpellID = s end
             end
             iconEntries[#iconEntries + 1] = {
                 id = storedEntry.id,
@@ -703,7 +690,7 @@ local function ResolveItemSpellAsync(storedEntry)
         end
         if not success then return end
         local _, resolved = C_Item.GetItemSpell(loadedID)
-        if resolved then
+        if IsSafeNumber(resolved) then
             pending.spellID = resolved
         end
         RebuildCustomEntries()
@@ -740,7 +727,7 @@ function CDM:AddCustomCooldownEntry(id, isItem, specID)
     if isItem then
         newEntry.isItem = true
         local _, spellID = C_Item.GetItemSpell(id)
-        if spellID then
+        if IsSafeNumber(spellID) then
             newEntry.spellID = spellID
         else
             ResolveItemSpellAsync(newEntry)
@@ -834,15 +821,14 @@ function CDM:InitializeCustomCooldowns()
     RefreshWarlockAccess()
     RebuildCustomEntries()
 
-    local updater = CDM.CreateTrackerUpdater({
+    CDM.RegisterTrackerEvents(customTracker, {
         "BAG_UPDATE_DELAYED",
-        "BAG_UPDATE_COOLDOWN",
         "PLAYER_EQUIPMENT_CHANGED",
         "PLAYER_ENTERING_WORLD",
         "SPELLS_CHANGED",
         "GROUP_ROSTER_UPDATE",
         "PLAYER_ROLES_ASSIGNED",
-    }, function(_, event, arg1, arg2, arg3)
+    }, "UNIT_SPELLCAST_SUCCEEDED", function(event, arg1, arg2, arg3)
         if event == "SPELLS_CHANGED" then
             -- Re-evaluates both spellbook knowledge and whether Blizzard's
             -- viewer took over tracking any of the custom spells.
@@ -851,7 +837,7 @@ function CDM:InitializeCustomCooldowns()
             RefreshWarlockAccess()
         elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
             local castSpellID = arg3
-            if castSpellID then
+            if IsSafeNumber(castSpellID) then
                 for _, entry in ipairs(iconEntries) do
                     if entry.isItem and entry.combatLockout
                         and entry.itemSpellID == castSpellID then
@@ -862,27 +848,12 @@ function CDM:InitializeCustomCooldowns()
         end
         CDM:UpdateCustomCooldowns()
     end)
-    updater:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player")
-
-    CDM.customCooldownsUpdater = updater
     CDM:RegisterCombatStateHandler(OnCustomCombatStateChanged)
-    RegisterCustomWatches()
     CDM:UpdateCustomCooldowns()
 end
 
 local function EnableCustomCooldowns()
     customTracker.Enable()
-    local updater = CDM.customCooldownsUpdater
-    if updater then
-        updater:RegisterEvent("BAG_UPDATE_DELAYED")
-        updater:RegisterEvent("BAG_UPDATE_COOLDOWN")
-        updater:RegisterEvent("PLAYER_EQUIPMENT_CHANGED")
-        updater:RegisterEvent("PLAYER_ENTERING_WORLD")
-        updater:RegisterEvent("SPELLS_CHANGED")
-        updater:RegisterEvent("GROUP_ROSTER_UPDATE")
-        updater:RegisterEvent("PLAYER_ROLES_ASSIGNED")
-        updater:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player")
-    end
     RegisterCustomWatches()
     CDM:UpdateCustomCooldowns()
 end
@@ -904,3 +875,5 @@ end
 
 CDM.ReconcileCustomCooldowns = ReconcileCustomCooldowns
 CDM.OnCustomCooldownsProfileApplied = OnCustomCooldownsProfileApplied
+
+CDM.PerfBind("CustomCooldowns.UpdateIcon", UpdateIcon, function(fn) UpdateIcon = fn end)

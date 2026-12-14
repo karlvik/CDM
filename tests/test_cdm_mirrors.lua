@@ -131,6 +131,10 @@ CDM = {
         [100] = {showAuraOverlay = true, glowState = "always"}, [300] = {showAuraOverlay = false},
     }}},
 }
+CDM.L = setmetatable({}, {__index = function(_, k) return k end})
+local perfNow = 0
+GetTimePreciseSec = function() return perfNow end
+dofile("CDM/Core/Performance.lua")
 local mirrors = loadModule("Core/CooldownMirrors",
     "{UpdateTimer=UpdateTimer, MirrorDesaturation=MirrorDesaturation, Bound=Bound, bySource=bySource, CopySpellIdentity=CopySpellIdentity}")
 dofile("CDM/Core/Style.lua")
@@ -206,6 +210,25 @@ function CDM.StyleSolidBarSpark(spark, fill, ...)
     sparkTarget = fill
     return styleSpark(spark, fill, ...)
 end
+do
+    local old = methods.AddAuraSlot
+    function methods:AddAuraSlot(...)
+        perfNow = perfNow + 0.003
+        return old(self, ...)
+    end
+    local a, ac, ax = setup()
+    local b, bc, bx = setup()
+    render.timer(a, ac, ax)
+    render.timer(b, bc, bx)
+    flush()
+    assert((not not a.fd.fillBound) ~= (not not b.fd.fillBound))
+    flush()
+    assert(a.fd.fillBound and b.fd.fillBound)
+    methods.AddAuraSlot = old
+    perfNow = 0
+    print("PASS costly aura creations split across frames")
+end
+
 local bar, cfg, ctx = setup()
 render.timer(bar, cfg, ctx)
 assert(bar._bar.binds == 1 and not bar.fd.fillBound)
@@ -560,3 +583,309 @@ end
 update("MaelstromWeapon")
 assert(stacks.pips[1].value == secret)
 print("PASS Ignore Pain recovery and legacy client counters")
+
+local start, duration, enabled = 10, 30, 1
+local function itemTiming() return start, duration, enabled end
+C_Container = {GetItemCooldown = itemTiming}
+GetInventoryItemCooldown = itemTiming
+methods.RegisterEvent, methods.UnregisterEvent = noop, noop
+local evaluate = loadModule("Core/TrackerCooldownWatcher", "DoEvaluateCooldownWatches")
+local changes, ready = 0, {}
+local function changed(kind, id, s, d, e, active, endTime)
+    assert(s ~= secret and d ~= secret and e ~= secret)
+    changes = changes + 1
+    ready[kind] = endTime
+end
+CDM.WatchItemCooldown("test", 42, changed)
+CDM.WatchInventorySlotCooldown("test", 13, changed)
+evaluate()
+assert(changes == 0)
+duration = secret
+evaluate()
+evaluate()
+assert(changes == 4 and not ready.item and not ready.slot)
+duration = 30
+evaluate()
+evaluate()
+assert(changes == 6 and ready.item == 40 and ready.slot == 40)
+CDM.UnwatchAllCooldowns("test")
+print("PASS restricted item and slot timing, recovery and deduplication")
+
+local queued, restored = 0, 0
+CDM.RegisterViewerDesc = noop
+CDM.CreateTracker = function() return {Queue = function() queued = queued + 1 end} end
+CDM.CONST.ITEM_COOLDOWN_GCD_MIN = 2
+C_Item = {GetItemCount = function() return 1 end}
+C_Spell.GetSpellCooldownDuration = noop
+local done, watchItems, entries = loadModule("Modules/CustomCooldowns",
+    "OnCustomCooldownDone, RegisterCustomWatches, iconEntries")
+entries[1] = {isItem = true, id = 42, alternateItemID = 43, itemSpellID = 44}
+local icon = {cdmCustomEntry = entries[1], Icon = {SetDesaturation = function() restored = restored + 1 end}}
+done(icon)
+assert(queued == 1 and restored == 0)
+duration = 1
+done(icon)
+assert(queued == 1 and restored == 1)
+local watched = {}
+CDM.WatchItemCooldown = function(_, id) watched[id] = true end
+CDM.WatchSpellState = function(_, id) watched[id] = true end
+watchItems()
+assert(watched[42] and watched[43] and watched[44])
+print("PASS custom item completion, GCD exclusion and alternate potion watches")
+
+local handlers, onCombat = {}, nil
+function CDM:RegisterEvent(event, callback) handlers[event] = callback end
+function CDM:RegisterCombatStateHandler(callback) onCombat = callback end
+local dispatch = loadModule("Core/TrackerSpellCooldownWatcher", "DoDispatchSpellWatchers")
+local calls = 0
+local function receive(cd, charges)
+    assert(cd and charges)
+    calls = calls + 1
+end
+assert(not CDM.WatchSpellState("a", secret, receive))
+assert(CDM.WatchSpellState("a", 123, receive))
+assert(CDM.WatchSpellState("b", 123, receive))
+handlers.SPELL_UPDATE_COOLDOWN("SPELL_UPDATE_COOLDOWN", secret)
+handlers.SPELL_UPDATE_CHARGES("SPELL_UPDATE_CHARGES", secret)
+CDM.UnwatchAllSpellStates("a")
+dispatch()
+dispatch()
+assert(calls == 1)
+CDM.UnwatchAllSpellStates("b")
+handlers.SPELL_UPDATE_CHARGES("SPELL_UPDATE_CHARGES", secret)
+dispatch()
+assert(calls == 1)
+print("PASS shared spell events, charge coalescing and owner removal")
+
+local hiddenBar = true
+CDM.CONST.GetConfigValue = function(_, default) return hiddenBar end
+GetUnitEmpowerHoldAtMaxTime = function() return 500 end
+UnitEmpoweredStagePercentages = function() return {0.4, secret} end
+local castDuration = {GetRemainingDuration = function() return secret end}
+UnitCastingInfo = function() return secret, secret, secret, secret, secret, nil, nil, secret, secret, secret end
+UnitCastingDuration = function() return castDuration end
+CDM.CastBarTicks = {Hide = noop}
+local timing, segments, refreshCast, tickCast = loadModule("Modules/PlayerCastBar",
+    "SetCastTiming, SetCastSegments, RefreshBarData, OnUpdate")
+local liveCast = CreateFrame()
+liveCast.barObj, liveCast.spellName, liveCast.txtObj = CreateFrame(), CreateFrame(), CreateFrame()
+liveCast.GetScript, liveCast.GetWidth = noop, function() return 100 end
+liveCast.cdmNameMaxChars = 5
+function liveCast.barObj:GetTimerDuration() return self.timer end
+refreshCast(liveCast)
+tickCast(liveCast)
+assert(liveCast.barObj.timer == castDuration and liveCast.castID == nil)
+assert(liveCast.spellName.text == secret and liveCast.txtObj.text == secret)
+print("PASS native timer and text with restricted cast fields")
+local cast = {isEmpowered = true}
+timing(cast, 1000, 3000)
+assert(cast.cdmTotalDuration == 2.5)
+segments(cast, 2)
+assert(cast.empowerActiveCount == 0)
+timing(cast, secret, secret)
+assert(not cast.curStartTime and not cast.curEndTime and not cast.cdmTotalDuration)
+cast.isEmpowered = false
+timing(cast, 5000, 6500)
+assert(cast.curEndTime == 6.5 and cast.cdmTotalDuration == 1.5)
+PlayerCastingBarFrame = CreateFrame()
+function PlayerCastingBarFrame:IsProtected() return true end
+function PlayerCastingBarFrame:GetAlpha() return 0.8 end
+function PlayerCastingBarFrame:SetAlpha(v) assert(not combat); self.alpha = v end
+CDM:DisableBlizzardPlayerCastBar()
+assert(PlayerCastingBarFrame.alpha == 0)
+hiddenBar, combat = false, true
+CDM:DisableBlizzardPlayerCastBar()
+combat = false
+onCombat(false)
+assert(PlayerCastingBarFrame.alpha == 0.8)
+print("PASS cast timing, restricted empower stages and visibility after combat")
+
+C_SpellBook.IsSpellKnownOrInSpellBook = function() return true end
+local mass, count = loadModule("Modules/MassDisintegrate", "OnEvent, function() return stacks end")
+mass("SPELL_ACTIVATION_OVERLAY_GLOW_SHOW", 357208)
+mass("UNIT_SPELLCAST_SUCCEEDED", "player", nil, secret)
+assert(count() == 0)
+mass("UNIT_SPELLCAST_SUCCEEDED", "player", nil, 357208)
+assert(count() == 1)
+mass("PLAYER_DEAD")
+assert(count() == 0)
+local lust, succeeded = loadModule("Modules/CustomBuffs", "ActivateBloodlustFromDebuff, OnSpellCastSucceeded")
+CDM.db = {customBuffRegistry = {[2825] = {duration = 40}, [secret] = {duration = 1}}}
+succeeded("UNIT_SPELLCAST_SUCCEEDED", "player", nil, secret)
+lust({duration = secret, expirationTime = 600}, 2825)
+lust({duration = 600, expirationTime = secret}, 2825)
+lust({duration = 600, expirationTime = 500}, 2825)
+assert(not next(CDM.CustomBuffs.activeBuffs))
+print("PASS Evoker event routing and restricted custom buff triggers")
+
+dofile("CDM/Core/TrackerUtils.lua")
+local listening, received, unitEvent = true, 0
+function methods:RegisterUnitEvent(event, unit)
+    assert(event == "UNIT_AURA" and unit == "player")
+end
+function methods:SetScript(key, fn) if key == "OnEvent" then unitEvent = fn end end
+CDM.RegisterTrackerEvents({IsEnabled = function() return listening end}, {"BAG_UPDATE_DELAYED"}, "UNIT_AURA",
+    function(event, unit)
+        if event == "UNIT_AURA" then assert(unit == "player") end
+        received = received + 1
+    end)
+handlers.BAG_UPDATE_DELAYED("BAG_UPDATE_DELAYED")
+unitEvent(nil, "UNIT_AURA", "player")
+listening = false
+handlers.BAG_UPDATE_DELAYED("BAG_UPDATE_DELAYED")
+unitEvent(nil, "UNIT_AURA", "player")
+assert(received == 2)
+listening = true
+unitEvent(nil, "UNIT_AURA", "player")
+assert(received == 3)
+C_DurationUtil = {CreateDuration = function()
+    return {SetTimeFromStart = function(self, startTime, length) self.finish = startTime + length end}
+end}
+local item = CreateFrame()
+item.Cooldown = CreateFrame()
+CDM.SetTrackerTimer(item, 10, 30)
+local timer = item.Cooldown.timer
+CDM.SetTrackerTimer(item, 20, 40)
+assert(item.Cooldown.timer == timer and timer.finish == 60)
+print("PASS tracker enable and disable, player events and shared duration reuse")
+
+do
+    -- Use a deterministic clock and the actual command handler.
+    local memory, captureText = 100, nil
+    UpdateAddOnMemoryUsage = noop
+    GetAddOnMemoryUsage = function() return memory end
+    CDM.BindRefreshPerf = noop
+    CDM.SetupPerfMethods()
+    local originalValueUpdate = CDM._Res.UpdateBarValue
+    local command = CDM.PerfCommand
+    local child = function(v)
+        perfNow = perfNow + 0.002
+        if v == "fail" then error("profile error") end
+        return nil, v, nil, 4
+    end
+    local originalChild = child
+    local parent = function()
+        perfNow = perfNow + 0.003
+        return child("ok")
+    end
+    CDM.PerfBind("Test.child", child, function(fn) child = fn end)
+    CDM.PerfBind("Test.parent", parent, function(fn) parent = fn end)
+    assert(not command("status") and not command("performance") and not command(""))
+    assert(command("  PeRF START  "))
+    assert(child ~= originalChild and CDM._Res.UpdateBarValue ~= originalValueUpdate)
+    local a,b,c,d = parent()
+    assert(a == nil and b == "ok" and c == nil and d == 4)
+    CDM.PerfCount("UNIT_AURA")
+    command("perf start")
+    local ok, failure = pcall(child, "fail")
+    assert(not ok and failure:find("profile error"))
+    perfNow, memory = 1, 120
+    command("perf stop")
+    assert(child == originalChild and not CDM.PerfCount and CDM._Res.UpdateBarValue == originalValueUpdate)
+    combat = true
+    command("perf report")
+    combat = false
+    UISpecialFrames, tinsert = {}, table.insert
+    local make = CreateFrame
+    function CreateFrame(kind, name)
+        local f = make()
+        f.TitleText = make()
+        f.GetName = function() return name end
+        f.SetMultiLine, f.SetFontObject, f.SetAutoFocus = noop, noop, noop
+        f.SetWidth, f.SetScrollChild, f.SetCursorPosition, f.SetFocus = noop, noop, noop, noop
+        f.ClearFocus, f.HighlightText, f.SetVerticalScroll = noop, noop, noop
+        if kind == "EditBox" then f.SetText = function(_, text) captureText = text end end
+        return f
+    end
+    UIParent.GetWidth, UIParent.GetHeight = function() return 1280 end, function() return 720 end
+    methods.GetWidth = UIParent.GetWidth
+    perfNow = 10
+    command("perf report")
+    assert(captureText:find("Measured time 7.000 ms/s", 1, true), captureText)
+    assert(captureText:find("Test.parent   1   1.00   3.000   5.000", 1, true))
+    assert(captureText:find("Test.child   2   2.00   4.000   4.000   2.0000   2.0000   1", 1, true))
+    assert(captureText:find("UNIT_AURA   1   1.00", 1, true))
+    assert(captureText:find("+20.0 KiB", 1, true))
+    GetAddOnMemoryUsage = function() error("unavailable") end
+    command("perf start")
+    command("perf stop")
+    command("perf report")
+    assert(captureText:find("Memory delta unavailable") and not captureText:find("Test.child", 1, true))
+    command("perf start")
+    command("perf reset")
+    assert(child == originalChild and not CDM.PerfCount)
+    print("PASS profiler commands, nested timings, errors, memory fallback, copy window and reset")
+end
+
+do
+    dofile("CDM/Core/SpecChange.lua")
+    local spec, full, scoped, switches = 267, 0, 0, 0
+    GetSpecialization = function() return 1 end
+    GetSpecializationInfo = function() return spec end
+    local mock = {
+        loginFinished = true, GetCurrentSpecID = GetSpecializationInfo,
+        InitializeSpecChangeSystem = CDM.InitializeSpecChangeSystem,
+        RefreshAllForSetup = function() full = full + 1 end,
+        RegisterCombatStateHandler = function(self, f) self.combat = f end,
+        RegisterTalentDataHandler = function(self, f) self.talent = f end,
+        RegisterSpecStateHandler = function(self, f) self.spec = f end,
+        InvalidateSpecIDCache = noop, RefreshSpecData = noop, RebuildAuraOverlayEnabledMap = noop,
+        CheckSpecProfileSwitch = function() switches = switches + 1 end,
+        Refresh = function(_, a, b)
+            if not a then full = full + 1
+            else assert(a == "LAYOUT" and b == "TRACKERS"); scoped = scoped + 1 end
+        end,
+    }
+    mock:InitializeSpecChangeSystem()
+    combat = true
+    for i = 1, 10 do
+        mock.talent("TRAIT_CONFIG_UPDATED")
+        mock.talent("SPELLS_CHANGED")
+    end
+    flush()
+    assert(full == 0 and scoped == 0 and not mock.pendingSpecChange)
+    combat = false
+    mock.combat(false)
+    flush()
+    assert(scoped == 1 and full == 0)
+    spec = 266
+    mock.spec("player", "PLAYER_SPECIALIZATION_CHANGED")
+    mock.talent("SPELLS_CHANGED")
+    flush()
+    assert(full == 1 and switches == 1)
+    print("PASS combat talent coalescing and genuine spec switch")
+end
+
+do
+    EventUtil = {ContinueOnAddOnLoaded = noop}
+    local tick
+    function methods:SetScript(key, fn)
+        if key == "OnUpdate" then tick = function() fn(self) end end
+    end
+    dofile("CDM/Init.lua")
+    local layout, style, deferred = 0, 0, 0
+    CDM:RegisterRefreshCallback("layout", function() layout = layout + 1 end, 1, {"LAYOUT"})
+    CDM:RegisterRefreshCallback("style", function() style = style + 1 end, 2, {"STYLE"})
+    CDM.PerfCount = function(key) if key == "Refresh.deferred" then deferred = deferred + 1 end end
+    CDM.loginFinished, combat = true, true
+    for i = 1, 12 do CDM:Refresh(); tick() end
+    assert(deferred == 12 and layout == 0 and style == 0)
+    CDM:Refresh("LAYOUT")
+    tick()
+    assert(layout == 1 and style == 0)
+    combat = false
+    CDM:FlushDeferredRefresh()
+    tick()
+    CDM:FlushDeferredRefresh()
+    tick()
+    assert(layout == 2 and style == 1)
+    combat = true
+    CDM:Refresh()
+    CDM:RefreshAllForSetup()
+    tick()
+    combat = false
+    CDM:FlushDeferredRefresh()
+    tick()
+    assert(layout == 3 and style == 2)
+    print("PASS full refresh coalescing, scoped updates and setup in combat")
+end

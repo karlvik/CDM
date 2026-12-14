@@ -92,22 +92,23 @@ function MassDisintegrate.ShowPreview(frame)
     end
 end
 
-local function OnEvent(_, event, ...)
+local function OnEvent(event, ...)
     if event == "UNIT_SPELLCAST_EMPOWER_STOP" then
         local _, _, _, complete = ...
-        if not complete or not KnowsMassDisintegrate() then return end
+        if issecretvalue(complete) or not complete or not KnowsMassDisintegrate() then return end
         GainStack()
     elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
         local _, _, spellID = ...
-        if tipTheScalesActive and EMPOWERS[spellID] and KnowsMassDisintegrate() then
+        if tipTheScalesActive and CDM.IsSafeNumber(spellID) and EMPOWERS[spellID] and KnowsMassDisintegrate() then
             tipTheScalesActive = false
             GainStack()
         end
     elseif event == "UNIT_SPELLCAST_CHANNEL_START" then
         -- Ignores other channels such as Fishing or quest casts.
-        if select(3, ...) ~= DISINTEGRATE then return end
+        local spellID = select(3, ...)
+        if not CDM.IsSafeNumber(spellID) or spellID ~= DISINTEGRATE then return end
         local _, _, _, startTimeMS = UnitChannelInfo("player")
-        if not startTimeMS then return end
+        if not CDM.IsSafeNumber(startTimeMS) then return end
         local startTime = startTimeMS / 1000
         if startTime - lastStart < SAME_CHANNEL_WINDOW then return end
         lastStart = startTime
@@ -124,13 +125,14 @@ local function OnEvent(_, event, ...)
         local warning = GetWarning()
         if warning then warning:SetShown(isMass and IsEnabled()) end
     elseif event == "UNIT_SPELLCAST_CHANNEL_STOP" then
-        if select(3, ...) ~= DISINTEGRATE then return end
+        local spellID = select(3, ...)
+        if not CDM.IsSafeNumber(spellID) or spellID ~= DISINTEGRATE then return end
         local warning = GetWarning()
         if warning then warning:Hide() end
     elseif event == "SPELL_ACTIVATION_OVERLAY_GLOW_SHOW" then
-        if EMPOWERS[...] then tipTheScalesActive = true end
+        if CDM.IsSafeNumber(...) and EMPOWERS[...] then tipTheScalesActive = true end
     elseif event == "SPELL_ACTIVATION_OVERLAY_GLOW_HIDE" then
-        if EMPOWERS[...] then tipTheScalesActive = false end
+        if CDM.IsSafeNumber(...) and EMPOWERS[...] then tipTheScalesActive = false end
     elseif event == "PLAYER_DEAD" then
         stacks = 0
     end
@@ -140,7 +142,7 @@ end
 -- events don't fire for every unit through CDM's shared dispatcher.
 if select(2, UnitClass("player")) == "EVOKER" then
     local eventFrame = CreateFrame("Frame")
-    eventFrame:SetScript("OnEvent", OnEvent)
+    eventFrame:SetScript("OnEvent", function(_, event, ...) OnEvent(event, ...) end)
     for _, event in ipairs({
         "UNIT_SPELLCAST_EMPOWER_STOP",
         "UNIT_SPELLCAST_SUCCEEDED",

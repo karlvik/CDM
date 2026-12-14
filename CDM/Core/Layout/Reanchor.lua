@@ -639,3 +639,6 @@ function CDM:ForceReanchor(viewer)
     end
     return ok
 end
+
+CDM.PerfBind("Layout.RunReanchor", RunReanchor, function(fn) RunReanchor = fn end)
+CDM.PerfBind("Layout.RepositionBuffFrames", RepositionBuffFrames, function(fn) RepositionBuffFrames = fn end)

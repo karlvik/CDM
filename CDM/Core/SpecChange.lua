@@ -7,7 +7,8 @@ function CDM:InitializeSpecChangeSystem()
 
     local ProcessSpecChange
 
-    local lastProcessedSpecID = nil
+    local lastProcessedSpecID = self:GetCurrentSpecID()
+    local combatTalentDirty = false
     local processingInProgress = false
     local specChangeVersion = 0
 
@@ -31,6 +32,23 @@ function CDM:InitializeSpecChangeSystem()
 
         local currentSpecID = GetSpecializationInfo(specIndex)
 
+        -- Combat spell replacements can signal talent changes without a spec
+        -- switch. Keep live viewer events running and reconcile once on exit.
+        if self.loginFinished and InCombatLockdown() and currentSpecID
+            and currentSpecID == lastProcessedSpecID then
+            combatTalentDirty = true
+            self.pendingTalentChange, self.pendingSpecChange = false, false
+            isFullSpecChange = false
+            backstopToken = backstopToken + 1
+            if CDM.PerfCount then CDM.PerfCount("Spec.combatCoalesced") end
+            return
+        end
+
+        if currentSpecID and lastProcessedSpecID and currentSpecID ~= lastProcessedSpecID then
+            wasFullSpecChange = true
+        end
+        local reconcileOnly = combatTalentDirty and currentSpecID == lastProcessedSpecID and not wasFullSpecChange
+        combatTalentDirty = false
         processingInProgress = true
 
         local ok, processingErr = pcall(function()
@@ -50,7 +68,12 @@ function CDM:InitializeSpecChangeSystem()
         if ok then
             lastProcessedSpecID = currentSpecID
             self:RebuildAuraOverlayEnabledMap()
-            self:Refresh()
+            if reconcileOnly then
+                self:Refresh("LAYOUT", "TRACKERS")
+            else
+                if CDM.PerfCount then CDM.PerfCount("Spec.fullRefresh") end
+                if wasFullSpecChange then self:RefreshAllForSetup() else self:Refresh() end
+            end
         else
             local handler = geterrorhandler and geterrorhandler()
             if handler then handler(processingErr) end
@@ -62,11 +85,6 @@ function CDM:InitializeSpecChangeSystem()
         if self.NotifySpecChangeComplete then
             self:NotifySpecChangeComplete()
         end
-
-        C_Timer.After(0, function()
-            if specChangeVersion ~= myVersion then return end
-            self:ForceReanchorAll()
-        end)
 
         C_Timer.After(0.1, function()
             if specChangeVersion ~= myVersion then return end
@@ -131,6 +149,9 @@ function CDM:InitializeSpecChangeSystem()
         ScheduleBackstop()
     end
 
+    self:RegisterCombatStateHandler(function(inCombat)
+        if not inCombat and combatTalentDirty then ProcessSpecChange() end
+    end)
     self:RegisterTalentDataHandler(HandleTalentDataChanged)
     self:RegisterSpecStateHandler(HandleSpecStateChanged)
 end

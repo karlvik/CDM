@@ -17,7 +17,7 @@ local GetTime = GetTime
 local canaccessvalue = canaccessvalue
 local select = select
 local ipairs = ipairs
-local GetSpellCooldown = C_Spell.GetSpellCooldown
+local ReadCooldown = C_Spell.GetSpellCooldown
 local GetSpellCooldownDuration = C_Spell.GetSpellCooldownDuration
 local GetSpellChargeDuration = C_Spell.GetSpellChargeDuration
 local GetConfigValue = CDM_C.GetConfigValue
@@ -31,9 +31,16 @@ local function IsSecretValue(v)
     return issecretvalue and issecretvalue(v) or false
 end
 
+local function GetSpellCooldown(id)
+    if not IsSafeNumber(id) then return end
+    local info = ReadCooldown(id)
+    if IsSecretValue(info) or not info or IsSecretValue(info.isActive) or IsSecretValue(info.isOnGCD) then return end
+    return info
+end
+
 -- Whether Blizzard itself put the linked aura's time on the cooldown.
 local function IsBlizzardAuraDisplay(frame)
-    if frame.cooldownUseAuraDisplayTime == true then return true end
+    if not IsSecretValue(frame.cooldownUseAuraDisplayTime) and frame.cooldownUseAuraDisplayTime == true then return true end
     local fromAura = frame.wasSetFromAura
     return not IsSecretValue(fromAura) and fromAura == true
 end
@@ -62,7 +69,7 @@ local function WriteLinkedAuraTime(frame, cd)
     end
     if GetAuraDataByAuraInstanceID then
         local ok, data = pcall(GetAuraDataByAuraInstanceID, unit, iid)
-        if ok and data and not IsSecretValue(data) then
+        if ok and not IsSecretValue(data) and data then
             local duration, expiration = data.duration, data.expirationTime
             if not IsSecretValue(duration) and not IsSecretValue(expiration)
                 and duration and expiration and duration > 0 then
@@ -586,7 +593,10 @@ local function GetStateGlowDecision(frame, frameData, entry, spellID, cdInfo)
     if frameData.cdmAuraOverrideActive then
         return true, false
     end
-    return true, not onCooldown and C_Spell.IsSpellUsable(spellID) and true or false
+    if onCooldown then return true, false end
+    local usable = C_Spell.IsSpellUsable(spellID)
+    if IsSecretValue(usable) then return false, false end
+    return true, usable == true
 end
 
 local function SyncStateGlow(frame, frameData, entry, spellID, cdInfo)
