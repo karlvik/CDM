@@ -22,7 +22,6 @@ local SCROLL_FRAME_NAMES = {
     resources = "CDM_ResourcesScrollFrame",
     bars = "CDM_BarsScrollFrame",
     castbar = "CDM_CastBarScrollFrame",
-    buffgroups = "CDM_BuffGroupsLeftScroll",
 }
 
 local function GetAddonVersionText()
@@ -102,7 +101,7 @@ RegisterCombatConfigAutoClose()
 local function SetCategoryButtonState(button, isActive)
     button.Selection:SetShown(isActive)
     if isActive then
-        button.Background:SetColorTexture(1, 1, 1, 0.055)
+        button.Background:SetColorTexture(1, 1, 1, 0.035)
         button.Background:Show()
         UI.SetTextWhite(button.Text)
         return
@@ -124,16 +123,12 @@ local function EnsureCategoryBuilt(id)
 
     page.acdmBuilt = true
     tabDef.createFunc(page, id)
+    if not page.hasPanelBackground then UI.CreatePagePanels(page) end
 end
 
 local function SelectCategory(id)
     if UI and UI.CloseAllDropdownMenus then
         UI.CloseAllDropdownMenus()
-    end
-    -- The Cooldowns editor reuses the Buff per-spell override renderer for
-    -- tracked Buff icons placed in cooldown rows.
-    if id == "layout" then
-        EnsureCategoryBuilt("buffgroups")
     end
     -- Must precede the SetShown pass below: builders install OnShow handlers
     -- that have to be attached before the page is shown.
@@ -167,17 +162,16 @@ end
 
 ns.ConfigCreatePage = CreateCategoryPage
 
-local navTabs = { "layout", "buffgroups", "bars", "glow", "castbar", "resources", "border", "profiles" }
+local navTabs = { "layout", "bars", "glow", "castbar", "resources", "border", "profiles" }
 
 local SIDEBAR_WIDTH = 180
-local SIDEBAR_DIVIDER_X = 16
+local SIDEBAR_PADDING = 16
 local CONTENT_X = 35
 local CONTENT_RIGHT_INSET = 13
 
--- Distance from a page's edges out to the sidebar divider and the panel border,
--- so pages can draw lines that join them.
+-- Extend page backgrounds to the edges of the content area.
 ns.ConfigContentEdges = {
-    left = CONTENT_X - SIDEBAR_DIVIDER_X,
+    left = CONTENT_X - SIDEBAR_PADDING,
     right = CONTENT_RIGHT_INSET,
 }
 
@@ -186,6 +180,14 @@ local function CreateConfigFrame()
 
     ConfigFrame = UI.CreateConfigWindow(UIParent, "CDMConfigFrame")
     ConfigFrame:SetSize(920, 720)
+    local artwork = ConfigFrame:CreateTexture(nil, "BACKGROUND", nil, 1)
+    artwork:SetPoint("TOPLEFT", 1, -1)
+    artwork:SetPoint("BOTTOMRIGHT", -1, 1)
+    artwork:SetTexture("Interface\\AddOns\\CDM\\Media\\Textures\\CDMbackground")
+    -- Center the 4:3 artwork stored in the top 768 rows of the square texture.
+    local inset = (1 - 918 / 718 * 0.75) / 2
+    artwork:SetTexCoord(inset, 1 - inset, 0, 0.75)
+    artwork:SetAlpha(0.25)
     ConfigFrame:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
     ConfigFrame:SetFrameStrata("HIGH")
     ConfigFrame:Hide()
@@ -230,13 +232,12 @@ local function CreateConfigFrame()
     titleLogo:SetPoint("CENTER", titleContainer, "CENTER", 0, 3)
     titleLogo:SetTexture("Interface\\AddOns\\" .. ADDON_NAME .. "\\Media\\Textures\\cdmlightning.tga")
 
-    local function CreateHeaderIconButton(textureName, iconSize, yOffset)
+    local function CreateHeaderIconButton(textureName, iconSize)
         local button = CreateFrame("Button", nil, titleContainer)
         button:SetSize(40, 44)
         local icon = button:CreateTexture(nil, "ARTWORK")
         icon:SetSize(iconSize, iconSize)
-        -- Center the visible artwork, accounting for its transparent padding.
-        icon:SetPoint("CENTER", 0, yOffset or 0)
+        icon:SetPoint("CENTER")
         icon:SetTexture("Interface\\AddOns\\" .. ADDON_NAME .. "\\Media\\Textures\\" .. textureName .. ".tga")
         icon:SetVertexColor(0.988, 0.804, 0.004, 1)
         icon:SetAlpha(1)
@@ -254,7 +255,7 @@ local function CreateConfigFrame()
         return button
     end
 
-    local cdmBtn = CreateHeaderIconButton("wrench1", 34, 1)
+    local cdmBtn = CreateHeaderIconButton("wrench2", 34)
     cdmBtn:SetPoint("LEFT", titleContainer, "LEFT", 8, 0)
     cdmBtn:SetScript("OnClick", function()
         if not CooldownViewerSettings then return end
@@ -265,7 +266,7 @@ local function CreateConfigFrame()
         end
     end)
 
-    local editModeBtn = CreateHeaderIconButton("eye1", 38, 1)
+    local editModeBtn = CreateHeaderIconButton("eye2", 38)
     editModeBtn:SetPoint("LEFT", cdmBtn, "RIGHT", 0, 0)
     editModeBtn:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
@@ -283,7 +284,7 @@ local function CreateConfigFrame()
         editModeOverlay:Show()
     end)
 
-    local anchorBtn = CreateHeaderIconButton("anchor 1", 32)
+    local anchorBtn = CreateHeaderIconButton("anchor2", 32)
     anchorBtn:SetPoint("LEFT", editModeBtn, "RIGHT", 0, 0)
     anchorBtn:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
@@ -313,16 +314,9 @@ local function CreateConfigFrame()
     ConfigFrame:SetScript("OnDragStart", ConfigFrame.StartMoving)
     ConfigFrame:SetScript("OnDragStop", ConfigFrame.StopMovingOrSizing)
 
-    local panelBgHolder = CreateFrame("Frame", nil, ConfigFrame, "BackdropTemplate")
-    panelBgHolder:SetPoint("TOPLEFT", titleContainer, "BOTTOMLEFT", 8, 0)
-    panelBgHolder:SetPoint("BOTTOMRIGHT", ConfigFrame, "BOTTOMRIGHT", -8, 25)
-    panelBgHolder:SetBackdrop({
-        bgFile = CDM_C.TEX_WHITE8X8,
-        edgeFile = CDM_C.TEX_WHITE8X8,
-        edgeSize = 1,
-    })
-    panelBgHolder:SetBackdropColor(0.065, 0.065, 0.065, 0.4)
-    panelBgHolder:SetBackdropBorderColor(0.25, 0.25, 0.27, 1)
+    local panelBounds = CreateFrame("Frame", nil, ConfigFrame)
+    panelBounds:SetPoint("TOPLEFT", titleContainer, "BOTTOMLEFT", 8, 0)
+    panelBounds:SetPoint("BOTTOMRIGHT", ConfigFrame, "BOTTOMRIGHT", -8, 25)
 
     versionText = ConfigFrame:CreateFontString(nil, "OVERLAY")
     versionText:SetPoint("BOTTOMRIGHT", ConfigFrame, "BOTTOMRIGHT", -16, 6)
@@ -335,18 +329,19 @@ local function CreateConfigFrame()
     end
 
     local Sidebar = CreateFrame("Frame", nil, ConfigFrame)
-    Sidebar:SetPoint("TOPLEFT", panelBgHolder, "TOPLEFT", 1, 0)
-    Sidebar:SetPoint("BOTTOMLEFT", panelBgHolder, "BOTTOMLEFT", 1, 0)
+    Sidebar:SetPoint("TOPLEFT", panelBounds, "TOPLEFT", 1, 0)
+    Sidebar:SetPoint("BOTTOMLEFT", panelBounds, "BOTTOMLEFT", 1, 0)
     Sidebar:SetWidth(SIDEBAR_WIDTH)
 
-    local sidebarDivider = panelBgHolder:CreateTexture(nil, "BORDER")
-    UI.StyleBorderLine(sidebarDivider, true)
-    sidebarDivider:SetPoint("TOPLEFT", Sidebar, "TOPRIGHT", SIDEBAR_DIVIDER_X, 0)
-    sidebarDivider:SetPoint("BOTTOMLEFT", Sidebar, "BOTTOMRIGHT", SIDEBAR_DIVIDER_X, 0)
+    local sidebarFill = Sidebar:CreateTexture(nil, "BACKGROUND")
+    sidebarFill:SetColorTexture(0.035, 0.035, 0.045, 0.72)
+    sidebarFill:SetPoint("TOPLEFT")
+    sidebarFill:SetPoint("BOTTOMRIGHT", SIDEBAR_PADDING, 0)
+    UI.OutlinePanel(Sidebar, sidebarFill)
 
     local Content = CreateFrame("Frame", nil, ConfigFrame)
     Content:SetPoint("TOPLEFT", Sidebar, "TOPRIGHT", CONTENT_X, 0)
-    Content:SetPoint("BOTTOMRIGHT", panelBgHolder, "BOTTOMRIGHT", -CONTENT_RIGHT_INSET, 0)
+    Content:SetPoint("BOTTOMRIGHT", panelBounds, "BOTTOMRIGHT", -CONTENT_RIGHT_INSET, 0)
 
     ns.ConfigContent = Content
     ns.ConfigFrame = ConfigFrame
@@ -366,18 +361,19 @@ local function CreateConfigFrame()
     local function AddNav(id, label, y, indent)
         indent = indent or 0
         local btn = CreateFrame("Button", nil, Sidebar)
-        -- Rows span from the panel border to the sidebar divider; indent only shifts the label.
-        btn:SetSize(SIDEBAR_WIDTH + SIDEBAR_DIVIDER_X, UI.SUB_TAB_HEIGHT)
+        -- Indent only the label so selection fills the sidebar.
+        btn:SetSize(SIDEBAR_WIDTH + SIDEBAR_PADDING, UI.SUB_TAB_HEIGHT)
         btn:SetPoint("TOPLEFT", 0, y)
 
         btn.Background = btn:CreateTexture(nil, "BACKGROUND")
         btn.Background:SetAllPoints()
 
         btn.Selection = btn:CreateTexture(nil, "ARTWORK")
-        btn.Selection:SetColorTexture(CDM_C.GOLD.r, CDM_C.GOLD.g, CDM_C.GOLD.b, 0.85)
-        btn.Selection:SetWidth(3)
-        btn.Selection:SetPoint("TOPRIGHT", 0, 0)
-        btn.Selection:SetPoint("BOTTOMRIGHT", 0, 0)
+        btn.Selection:SetAllPoints()
+        btn.Selection:SetTexture("Interface\\AddOns\\CDM\\Media\\Textures\\gradient")
+        -- Turn the vertical gradient so the accent peaks at the right edge.
+        btn.Selection:SetTexCoord(0, 1, 1, 1, 0, 0, 1, 0)
+        btn.Selection:SetVertexColor(CDM_C.GOLD.r, CDM_C.GOLD.g, CDM_C.GOLD.b, 0.15)
 
         btn.Text = btn:CreateFontString(nil, "OVERLAY", "CDM_Font14")
         btn.Text:SetPoint("LEFT", btn, "LEFT", indent + 14, 0)

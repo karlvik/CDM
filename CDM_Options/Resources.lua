@@ -332,10 +332,7 @@ local function CreateResourcesTab(page, tabId)
     subTabs.barFrame:SetPoint("TOPLEFT", 0, -2)
     subTabs.barFrame:SetPoint("TOPRIGHT", -20, -2)
 
-    local divider = rightArea:CreateTexture(nil, "ARTWORK")
-    UI.StyleDivider(divider)
-    divider:SetPoint("TOPLEFT", subTabs.barFrame, "BOTTOMLEFT")
-    divider:SetPoint("TOPRIGHT", subTabs.barFrame, "BOTTOMRIGHT")
+    UI.CreatePagePanels(page, subTabs.barFrame, 30, 0)
 
     local managers = {}
     for _, info in ipairs(tabInfo) do

@@ -20,9 +20,7 @@ local ApplyConfiguredBorderColor = Shared.ApplyConfiguredBorderColor
 local DestroyFrame = Shared.DestroyFrame
 local CreateSlider = Shared.CreateSlider
 local LEFT_INSET = Shared.LEFT_INSET
-local LEFT_WIDTH = Shared.LEFT_WIDTH
 local SCROLL_LEFT_PAD = Shared.SCROLL_LEFT_PAD
-local RIGHT_X = Shared.RIGHT_X
 local ICON_SIZE = 30
 local ROW_HEIGHT = Shared.SPELL_ROW_H
 local GROUP_HEADER_H = Shared.GROUP_HEADER_H
@@ -46,7 +44,7 @@ StaticPopupDialogs["CDM_CONFIRM_DELETE_GROUP"] = {
     preferredIndex = 3,
 }
 
-local function CreateBuffGroupsPanel(page)
+local function CreateBuffGroupsPanel(page, editor)
     local si = GetSpecialization()
     local currentSpecID = si and GetSpecializationInfo(si) or nil
     local playerSpecID = currentSpecID
@@ -112,6 +110,15 @@ local function CreateBuffGroupsPanel(page)
         local icons = {}
         local seen = {}
         local groupedSet = {}
+        local imported = CDM.db.cooldownBuffs and CDM.db.cooldownBuffs[currentSpecID]
+        local mixed = CDM.db.cooldownGroups and CDM.db.cooldownGroups[currentSpecID]
+        if imported and mixed then
+            for _, group in ipairs(mixed) do
+                for _, id in ipairs(group.spells or {}) do
+                    if imported[id] then groupedSet[id] = true end
+                end
+            end
+        end
         local specGroups = GetSpecGroups()
         if type(specGroups) == "table" then
             for _, groupData in ipairs(specGroups) do
@@ -182,80 +189,99 @@ local function CreateBuffGroupsPanel(page)
         return IsCustomBuffSpell(spellID) and L["Reorder icons"] or nil
     end
     do
+        local function DropBuff(spellID, sourceGroup, targetGroupIndex, hitDropTarget, targetInsertIndex, mixedSource)
+            if not spellID or not currentSpecID then return end
+            if not hitDropTarget then return end
+            if sourceGroup == targetGroupIndex then
+                if sourceGroup and targetInsertIndex then
+                    local groups = EnsureBuffGroups()
+                    local group = groups and groups[sourceGroup]
+                    if group and group.spells then
+                        Shared.InsertSpellInGroupList(group.spells, spellID, targetInsertIndex)
+                        CDM:RefreshBuffGroupData()
+                        SaveAndRefresh()
+                        RefreshLeftPanelIfNeeded()
+                    end
+                elseif not sourceGroup and targetInsertIndex and ApplyUngroupedCustomBuffOrder then
+                    if ApplyUngroupedCustomBuffOrder(spellID, targetInsertIndex) then
+                        CDM:RefreshBuffGroupData()
+                        SaveAndRefresh()
+                        RefreshLeftPanelIfNeeded()
+                    end
+                end
+                return
+            end
+
+            local groups = EnsureBuffGroups()
+            if not groups then return end
+            if targetGroupIndex and not groups[targetGroupIndex] then return end
+            if not sourceGroup and targetGroupIndex then
+                local released = editor.ReleaseBuff(spellID, currentSpecID, mixedSource)
+                if mixedSource and not released then return end
+            end
+
+            local srcOvData = nil
+            if sourceGroup then
+                local srcGroup = groups[sourceGroup]
+                if srcGroup and srcGroup.spells then
+                    Shared.RemoveSpellFromGroupList(srcGroup.spells, spellID)
+                end
+                if srcGroup and srcGroup.spellOverrides then
+                    srcOvData = ExtractMergedOverrideEntry(srcGroup.spellOverrides, spellID)
+                end
+            else
+                local specOv = CDM.db.ungroupedBuffOverrides and CDM.db.ungroupedBuffOverrides[currentSpecID]
+                if specOv then
+                    srcOvData = ExtractMergedOverrideEntry(specOv, spellID)
+                end
+            end
+
+            if targetGroupIndex then
+                local tgtGroup = groups[targetGroupIndex]
+                if tgtGroup then
+                    if not tgtGroup.spells then tgtGroup.spells = {} end
+                    local storedSpellID = Shared.InsertSpellInGroupList(
+                        tgtGroup.spells, spellID, targetInsertIndex
+                    ) or spellID
+                    if srcOvData then
+                        if not tgtGroup.spellOverrides then tgtGroup.spellOverrides = {} end
+                        StoreMergedOverrideEntry(tgtGroup.spellOverrides, storedSpellID, srcOvData)
+                    end
+                    spellID = storedSpellID
+                end
+            elseif srcOvData then
+                local specOv = EnsureUngroupedOverrides()
+                if specOv then
+                    StoreMergedOverrideEntry(specOv, spellID, srcOvData)
+                end
+            end
+
+            if not targetGroupIndex and targetInsertIndex and IsCustomBuffSpell(spellID) then
+                ApplyUngroupedCustomBuffOrder(spellID, targetInsertIndex)
+            end
+
+            CDM:RefreshBuffGroupData()
+            SaveAndRefresh()
+            if spellID == selectedSpellID then
+                selectedSpellGroupIndex = targetGroupIndex
+                ShowSpellSettings(spellID, targetGroupIndex)
+            end
+            RefreshLeftPanelIfNeeded()
+        end
+        function editor.ReceiveBuff(id, spec, source, target, index)
+            if spec == currentSpecID then
+                DropBuff(id, nil, target, true, index, source)
+            end
+        end
+
         local dragDrop = Shared.CreateDragDropController({
-            onDrop = function(spellID, sourceGroup, targetGroupIndex, hitDropTarget, targetInsertIndex)
-                if not spellID or not currentSpecID then return end
-                if not hitDropTarget then return end
-                if sourceGroup == targetGroupIndex then
-                    if sourceGroup and targetInsertIndex then
-                        local groups = EnsureBuffGroups()
-                        local group = groups and groups[sourceGroup]
-                        if group and group.spells then
-                            Shared.InsertSpellInGroupList(group.spells, spellID, targetInsertIndex)
-                            CDM:RefreshBuffGroupData()
-                            SaveAndRefresh()
-                            RefreshLeftPanelIfNeeded()
-                        end
-                    elseif not sourceGroup and targetInsertIndex and ApplyUngroupedCustomBuffOrder then
-                        if ApplyUngroupedCustomBuffOrder(spellID, targetInsertIndex) then
-                            CDM:RefreshBuffGroupData()
-                            SaveAndRefresh()
-                            RefreshLeftPanelIfNeeded()
-                        end
-                    end
-                    return
-                end
-
-                local groups = EnsureBuffGroups()
-                if not groups then return end
-
-                local srcOvData = nil
-                if sourceGroup then
-                    local srcGroup = groups[sourceGroup]
-                    if srcGroup and srcGroup.spells then
-                        Shared.RemoveSpellFromGroupList(srcGroup.spells, spellID)
-                    end
-                    if srcGroup and srcGroup.spellOverrides then
-                        srcOvData = ExtractMergedOverrideEntry(srcGroup.spellOverrides, spellID)
-                    end
-                else
-                    local specOv = CDM.db.ungroupedBuffOverrides and CDM.db.ungroupedBuffOverrides[currentSpecID]
-                    if specOv then
-                        srcOvData = ExtractMergedOverrideEntry(specOv, spellID)
-                    end
-                end
-
-                if targetGroupIndex then
-                    local tgtGroup = groups[targetGroupIndex]
-                    if tgtGroup then
-                        if not tgtGroup.spells then tgtGroup.spells = {} end
-                        local storedSpellID = Shared.InsertSpellInGroupList(
-                            tgtGroup.spells, spellID, targetInsertIndex
-                        ) or spellID
-                        if srcOvData then
-                            if not tgtGroup.spellOverrides then tgtGroup.spellOverrides = {} end
-                            StoreMergedOverrideEntry(tgtGroup.spellOverrides, storedSpellID, srcOvData)
-                        end
-                        spellID = storedSpellID
-                    end
-                elseif srcOvData then
-                    local specOv = EnsureUngroupedOverrides()
-                    if specOv then
-                        StoreMergedOverrideEntry(specOv, spellID, srcOvData)
-                    end
-                end
-
-                if not targetGroupIndex and targetInsertIndex and IsCustomBuffSpell(spellID) then
-                    ApplyUngroupedCustomBuffOrder(spellID, targetInsertIndex)
-                end
-
-                CDM:RefreshBuffGroupData()
-                SaveAndRefresh()
-                if spellID == selectedSpellID then
-                    selectedSpellGroupIndex = targetGroupIndex
-                    ShowSpellSettings(spellID, targetGroupIndex)
-                end
-                RefreshLeftPanelIfNeeded()
+            editor = editor,
+            onDrop = DropBuff,
+            canTransfer = function(id, source, target)
+                return target ~= nil and not IsCustomBuffSpell(id) and IsSafeNumber(id)
+            end,
+            transfer = function(id, source, target, index)
+                editor.ImportBuff(id, currentSpecID, target, index)
             end,
         })
         RegisterDropTarget = dragDrop.RegisterDropTarget
@@ -292,43 +318,27 @@ local function CreateBuffGroupsPanel(page)
         ShowViewerSettings()
         RefreshLeftPanelIfNeeded()
     end)
+    local viewerSelector = UI.CreateViewerSelector(iconGridFrame, function() return "buffs" end)
+    viewerSelector:SetPoint("TOPLEFT", GRID_FRAME_INSET, -GRID_FRAME_INSET)
     local iconGridHover = iconGridFrame:CreateTexture(nil, "HIGHLIGHT")
     iconGridHover:SetAllPoints()
     iconGridHover:SetColorTexture(1, 0.82, 0, 0.06)
 
     -- The viewer is the default selection: it is selected whenever nothing else is.
     local function IsViewerSelected()
-        return not selectedGroupIndex and not selectedSpellID and not pickerActiveGroupIndex
+        return editor.buffPanel == true and not selectedGroupIndex and not selectedSpellID and not pickerActiveGroupIndex
     end
 
     local function UpdateViewerSelection()
         if IsViewerSelected() then
             iconGridFrame:SetBackdropBorderColor(1, 0.82, 0, 0.8)
         else
-            iconGridFrame:SetBackdropBorderColor(0.35, 0.35, 0.35, 0.7)
+            iconGridFrame:SetBackdropBorderColor(unpack(UI.OUTLINE))
         end
     end
     UpdateViewerSelection()
 
-    local addCustomBuffButton = CreateFrame("Button", nil, iconGridFrame, "BackdropTemplate")
-    addCustomBuffButton:SetBackdrop({
-        bgFile = "Interface\\Buttons\\WHITE8X8",
-        edgeFile = "Interface\\Buttons\\WHITE8X8",
-        edgeSize = 1,
-    })
-    addCustomBuffButton:SetBackdropColor(0.12, 0.1, 0.035, 0.8)
-    addCustomBuffButton:SetBackdropBorderColor(1, 0.82, 0, 0.45)
-    local plusHorizontal = addCustomBuffButton:CreateTexture(nil, "ARTWORK")
-    plusHorizontal:SetSize(10, 2)
-    plusHorizontal:SetPoint("CENTER")
-    plusHorizontal:SetColorTexture(1, 0.82, 0, 1)
-    local plusVertical = addCustomBuffButton:CreateTexture(nil, "ARTWORK")
-    plusVertical:SetSize(2, 10)
-    plusVertical:SetPoint("CENTER")
-    plusVertical:SetColorTexture(1, 0.82, 0, 1)
-    local plusHighlight = addCustomBuffButton:CreateTexture(nil, "HIGHLIGHT")
-    plusHighlight:SetAllPoints()
-    plusHighlight:SetColorTexture(1, 0.82, 0, 0.12)
+    local addCustomBuffButton = UI.CreateViewerAddButton(iconGridFrame)
 
     iconGridFrame.highlight = iconGridFrame:CreateTexture(nil, "BACKGROUND")
     iconGridFrame.highlight:SetAllPoints()
@@ -408,46 +418,25 @@ local function CreateBuffGroupsPanel(page)
         end
     end
 
-    local buttonRow = CreateFrame("Frame", nil, page)
-    buttonRow:SetPoint("TOPLEFT", iconGridLayoutAnchor, "BOTTOMLEFT", 0, -6)
-    buttonRow:SetPoint("TOPRIGHT", page, "TOPRIGHT", -10, 0)
-    buttonRow:SetHeight(26)
-
+    editor.buffStrip = iconGridFrame
     local function UpdateGridVisibility()
-        buttonRow:ClearAllPoints()
-        if currentSpecID == playerSpecID then
-            iconGridFrame:Show()
-            buttonRow:SetPoint("TOPLEFT", iconGridLayoutAnchor, "BOTTOMLEFT", 0, -6)
-            buttonRow:SetPoint("TOPRIGHT", page, "TOPRIGHT", -10, 0)
-        else
-            iconGridFrame:Hide()
-            buttonRow:SetPoint("TOPLEFT", page, "TOPLEFT", LEFT_INSET, -16)
-            buttonRow:SetPoint("TOPRIGHT", page, "TOPRIGHT", -10, 0)
-        end
+        iconGridFrame:SetShown(editor.buffs and currentSpecID == playerSpecID)
     end
 
-    local leftScroll = CreateFrame("ScrollFrame", "CDM_BuffGroupsLeftScroll", page, "ScrollFrameTemplate")
-    UI.StyleScrollBar(leftScroll)
-    leftScroll:SetPoint("TOPLEFT", buttonRow, "BOTTOMLEFT", -SCROLL_LEFT_PAD, -4)
-    leftScroll:SetPoint("BOTTOMLEFT", page, "BOTTOMLEFT", LEFT_INSET - SCROLL_LEFT_PAD, 20)
-    leftScroll:SetWidth(LEFT_WIDTH + SCROLL_LEFT_PAD)
+    local leftChild = editor.buffGroups
+    local RegisterRightPanelDropdown = editor.panel.RegisterDropdown
+    local function CreateRightScrollContent(height, reuse)
+        editor.Activate(true)
+        return editor.panel.CreateScrollContent(height, reuse)
+    end
 
-    local leftChild = CreateFrame("Frame", nil, leftScroll)
-    leftChild:SetSize(LEFT_WIDTH + SCROLL_LEFT_PAD, 1200)
-    leftScroll:SetScrollChild(leftChild)
-
-    local rightPanel = CreateFrame("Frame", nil, page)
-    rightPanel:SetPoint("TOPLEFT", buttonRow, "BOTTOMLEFT", RIGHT_X - LEFT_INSET, -4)
-    rightPanel:SetPoint("BOTTOMRIGHT", -10, 20)
-
-    local rightPlaceholder = rightPanel:CreateFontString(nil, "OVERLAY", "CDM_Font14")
-    rightPlaceholder:SetPoint("TOP", 0, -20)
-    rightPlaceholder:SetText(L["Select a group or spell to edit settings"])
-    UI.SetTextMuted(rightPlaceholder)
-
-    local rightPanelManager = Shared.CreateRightPanelManager(rightPanel, rightPlaceholder, DestroyFrame)
-    local RegisterRightPanelDropdown = rightPanelManager.RegisterDropdown
-    local CreateRightScrollContent = rightPanelManager.CreateScrollContent
+    function editor.ClearBuffSelection()
+        local refresh = selectedGroupIndex or selectedSpellID
+        selectedGroupIndex, selectedSpellID, selectedSpellGroupIndex = nil, nil, nil
+        pickerActiveGroupIndex = nil
+        UpdateViewerSelection()
+        if refresh then RefreshLeftPanelIfNeeded() end
+    end
 
     ShowViewerSettings = function(reuseContent)
         pickerActiveGroupIndex = nil
@@ -1420,6 +1409,7 @@ local function CreateBuffGroupsPanel(page)
 
     local headerPool, groupContainerPool, emptyRowPool, spellRowPool =
         Shared.CreateGroupEditorPools(leftChild, {
+            borderColor = Shared.BUFF_BORDER_COLOR,
             highlightAlpha = 0.2,
             resetBorder = function(border) ApplyConfiguredBorderColor(border) end,
         })
@@ -1694,12 +1684,7 @@ local function CreateBuffGroupsPanel(page)
     end
 
     do
-        local addGroupBtn = UI.CreateTextButton(buttonRow)
-        addGroupBtn:SetSize(Shared.GROUP_ROW_W, 22)
-        addGroupBtn:SetPoint("LEFT", 0, 0)
-        addGroupBtn:SetText(L["Add Group"])
-        Shared.CreateGroupEditorLines(page, buttonRow, addGroupBtn, 10)
-
+        local addGroupBtn = editor.addBuffGroup
         addGroupBtn:SetScript("OnClick", function()
             local specGroups = EnsureBuffGroups()
             if not specGroups then return end
@@ -1871,7 +1856,7 @@ local function CreateBuffGroupsPanel(page)
 
         local mergedList = BuildMergedUngroupedList()
 
-        local availableWidth = math.max(GRID_ICON_SIZE, page:GetWidth() - LEFT_INSET - 200 - GRID_FRAME_INSET * 2)
+        local availableWidth = math.max(GRID_ICON_SIZE, page:GetWidth() - LEFT_INSET - 200 - GRID_FRAME_INSET * 2 - GRID_ICON_SIZE - iconGap)
         local totalSlots = #mergedList + 1
         -- Pick the row count that gives the largest icons while the whole grid
         -- still fits one full-size row's height; fewer rows win ties.
@@ -1891,16 +1876,15 @@ local function CreateBuffGroupsPanel(page)
         local totalRows = math.ceil(totalSlots / columns)
         local tooltipOverrideMap = BuildTooltipOverrideMap()
         local gridHeight = totalRows * (iconSize + iconGap) - iconGap + GRID_FRAME_INSET * 2
-        iconGridFrame:SetSize(columns * (iconSize + iconGap) - iconGap + GRID_FRAME_INSET * 2, gridHeight)
+        viewerSelector:SetSize(iconSize, iconSize)
+        local firstIconX = GRID_FRAME_INSET + iconSize + iconGap
+        iconGridFrame:SetSize((columns + 1) * (iconSize + iconGap) - iconGap + GRID_FRAME_INSET * 2, gridHeight)
         iconGridFrame:ClearAllPoints()
         iconGridFrame:SetPoint("TOPLEFT", iconGridLayoutAnchor, "TOPLEFT", 0,
             -math.floor((GRID_BAND_HEIGHT - gridHeight) / 2))
         addCustomBuffButton:ClearAllPoints()
         addCustomBuffButton:SetSize(iconSize, iconSize)
-        local plusLength = math.floor(iconSize * 0.3125 / 2) * 2
-        plusHorizontal:SetSize(plusLength, 2)
-        plusVertical:SetSize(2, plusLength)
-        addCustomBuffButton:SetPoint("TOPLEFT", GRID_FRAME_INSET + (#mergedList % columns) * (iconSize + iconGap),
+        addCustomBuffButton:SetPoint("TOPLEFT", firstIconX + (#mergedList % columns) * (iconSize + iconGap),
             -GRID_FRAME_INSET - math.floor(#mergedList / columns) * (iconSize + iconGap))
 
         for i, item in ipairs(mergedList) do
@@ -1913,7 +1897,7 @@ local function CreateBuffGroupsPanel(page)
             local gridCol = (i - 1) % columns
             frame:SetSize(iconSize, iconSize)
             frame:ClearAllPoints()
-            frame:SetPoint("TOPLEFT", GRID_FRAME_INSET + gridCol * (iconSize + iconGap), -GRID_FRAME_INSET - gridRow * (iconSize + iconGap))
+            frame:SetPoint("TOPLEFT", firstIconX + gridCol * (iconSize + iconGap), -GRID_FRAME_INSET - gridRow * (iconSize + iconGap))
 
             local displayID = (tooltipOverrideMap and tooltipOverrideMap[spellID]) or spellID
             local cbEntry = GetCustomBuffEntry(spellID)
@@ -2188,7 +2172,7 @@ local function CreateBuffGroupsPanel(page)
                 end
 
                 local h = headerPool:Acquire(lc)
-                Shared.ConfigureExpandableHeader(h, yOff, isExpanded, displayName, selectedGroupIndex == groupIndex,
+                Shared.ConfigureExpandableHeader(h, yOff, isExpanded, displayName .. Shared.BUFF_SUFFIX, selectedGroupIndex == groupIndex,
                     previewTextures)
 
                 if renameActiveGroupIndex == groupIndex then
@@ -2329,13 +2313,18 @@ local function CreateBuffGroupsPanel(page)
                     end
                 end)
 
+                RegisterDropTarget(h.row, groupIndex, {
+                    label = string.format(L["Move to %s"], displayName),
+                    insertIndex = #(groupData.spells or {}) + 1,
+                })
                 yOff = yOff - GROUP_HEADER_H
 
                 if isExpanded then
                     local groupContainerWidget = groupContainerPool:Acquire(lc)
                     local groupContainer = groupContainerWidget.root
                     groupContainer:ClearAllPoints()
-                    groupContainer:SetPoint("TOPLEFT", SCROLL_LEFT_PAD, yOff)                    local spellY = 0
+                    groupContainer:SetPoint("TOPLEFT", SCROLL_LEFT_PAD, yOff)
+                    local spellY = 0
                     local spells = groupData.spells
                     local targetLabel = string.format(L["Move to %s"], groupData.name or L["Group"])
                     RegisterDropTarget(groupContainer, groupIndex, {
@@ -2379,7 +2368,8 @@ local function CreateBuffGroupsPanel(page)
             end
         end
 
-        lc:SetHeight(math.abs(yOff) + 4)
+        lc:SetHeight(math.max(1, math.abs(yOff)))
+        editor.ResizeList()
     end
 
     RefreshAll = function()
@@ -2388,15 +2378,26 @@ local function CreateBuffGroupsPanel(page)
         BuildLeftPanel()
     end
 
+    function editor.HasBuffSelection()
+        return selectedGroupIndex or (selectedSpellID and selectedSpellGroupIndex)
+    end
+    function editor.BuffMoved(id)
+        if selectedSpellID == id then
+            selectedSpellID, selectedSpellGroupIndex = nil, nil
+            ShowViewerSettings()
+        end
+        RefreshAll()
+    end
+
     local RegisterViewerCallbacks, UnregisterViewerCallbacks = Shared.CreateViewerSettingsCallbacks(QueueLeftPanelRefresh)
 
-    page:SetScript("OnMouseUp", function()
+    page:HookScript("OnMouseUp", function()
         EndDrag()
     end)
 
     page:HookScript("OnHide", function()
         if customBuffPopup then customBuffPopup:Hide() end
-        rightPanelManager.CloseDropdownMenus()
+        editor.panel.CloseDropdownMenus()
         CancelDrag()
         UnregisterViewerCallbacks()
     end)
@@ -2411,9 +2412,10 @@ local function CreateBuffGroupsPanel(page)
             selectedGroupIndex = nil
             selectedSpellGroupIndex = nil
             selectedSpellID = nil
-            ClearRightPanel()
+            if editor.buffPanel then ClearRightPanel() end
         end
         RefreshAll()
+        if not editor.buffPanel then return end
         if selectedGroupIndex then
             ShowGroupSettings(selectedGroupIndex)
         elseif selectedSpellID then
@@ -2428,7 +2430,7 @@ local function CreateBuffGroupsPanel(page)
         if GetTime() < suppressPanelRefreshUntil then return end
         RefreshCurrentSpecID()
         QueueLeftPanelRefresh(0)
-    end, 30, { "BUFF_DATA" })
+    end, 30, { "BUFF_DATA", "CD_DATA" })
 
     API:RegisterRefreshCallback("buffgroups-override-borders", function()
         if page:IsShown() then UpdateGridOverrideBorders() end
@@ -2440,6 +2442,7 @@ local function CreateBuffGroupsPanel(page)
 
     -- A hidden panel picks up the selection from its OnShow handler.
     function ns.SelectBuffGroup(groupIndex)
+        editor.SetViewer(true)
         selectedGroupIndex = groupIndex
         selectedSpellID = nil
         selectedSpellGroupIndex = nil
@@ -2449,7 +2452,12 @@ local function CreateBuffGroupsPanel(page)
         RefreshLeftPanelIfNeeded()
     end
 
-    function ns.SelectBuffViewer()
+    function ns.SelectBuffViewer(keepGroup)
+        editor.SetViewer(true)
+        if keepGroup and editor.HasGroupSelection() then
+            RefreshLeftPanelIfNeeded()
+            return
+        end
         selectedGroupIndex = nil
         selectedSpellID = nil
         selectedSpellGroupIndex = nil
@@ -2563,11 +2571,4 @@ function ns.RenderBuffViewerSettings(ctx)
     ctx.rc:SetHeight(b.Finish())
 end
 
-local function CreateBuffGroupsTab(page)
-    local buffsPage = CreateFrame("Frame", nil, page)
-    buffsPage:SetAllPoints()
-    buffsPage.controls = {}
-    CreateBuffGroupsPanel(buffsPage)
-end
-
-API:RegisterConfigTab("buffgroups", L["Buffs"], CreateBuffGroupsTab, 8)
+ns._CreateBuffGroupsPanel = CreateBuffGroupsPanel

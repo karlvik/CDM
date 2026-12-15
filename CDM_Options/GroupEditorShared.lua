@@ -288,7 +288,7 @@ function Shared.CreateDragDropController(config)
         sourceGroup = nil,
         dragFrame = nil,
     }
-    local dropTargets = {}
+    local dropTargets = config.editor.targets
     local dragFrameCache = nil
     local insertMarker = nil
 
@@ -327,13 +327,20 @@ function Shared.CreateDragDropController(config)
         return insertMarker
     end
 
+    local function Accepts(target)
+        if not target.frame:IsVisible() then return false end
+        if target.owner ~= config then
+            return config.canTransfer(dragState.spellID, dragState.sourceGroup, target.groupIndex)
+        end
+        return not target.canDrop or target.canDrop(dragState.spellID, dragState.sourceGroup)
+    end
+
     local function FindHoveredTarget()
         local fallback
         local insertionFallback
         local hasHorizontalTargets = false
         for _, target in ipairs(dropTargets) do
-            local isValid = not target.canDrop
-                or target.canDrop(dragState.spellID, dragState.sourceGroup)
+            local isValid = Accepts(target)
             if isValid and target.frame:IsMouseOver() then
                 if (target.splitInsertion or target.horizontalInsertion) and target.insertIndex then
                     local cursorX, cursorY = GetCursorPosition()
@@ -366,8 +373,7 @@ function Shared.CreateDragDropController(config)
             cursorX, cursorY = cursorX / scale, cursorY / scale
             local nearest, nearestDistance
             for _, target in ipairs(dropTargets) do
-                local isValid = not target.canDrop
-                    or target.canDrop(dragState.spellID, dragState.sourceGroup)
+                local isValid = Accepts(target)
                 if isValid and target.highlightFrame == fallback.frame then
                     local centerX, centerY = target.frame:GetCenter()
                     local height = target.frame:GetHeight() or 0
@@ -474,6 +480,7 @@ function Shared.CreateDragDropController(config)
         RegisterDropTarget = function(frame, groupIndex, options)
             options = options or {}
             dropTargets[#dropTargets + 1] = {
+                owner = config,
                 frame = frame,
                 groupIndex = groupIndex,
                 label = options.label,
@@ -486,7 +493,9 @@ function Shared.CreateDragDropController(config)
             }
         end,
         ClearDropTargets = function()
-            table.wipe(dropTargets)
+            for i = #dropTargets, 1, -1 do
+                if dropTargets[i].owner == config then table.remove(dropTargets, i) end
+            end
         end,
         StartDrag = function(spellID, sourceGroup, sourceFrame)
             if dragState.active then return end
@@ -538,7 +547,9 @@ function Shared.CreateDragDropController(config)
             dragState.sourceFrame = nil
             dragState.sourceAlpha = nil
 
-            if config and config.onDrop then
+            if target and target.owner ~= config then
+                config.transfer(spellID, sourceGroup, targetGroupIndex, targetInsertIndex)
+            elseif config.onDrop then
                 config.onDrop(spellID, sourceGroup, targetGroupIndex, hitDropTarget, targetInsertIndex)
             end
         end,
@@ -580,7 +591,9 @@ local SELECTED_ACCENT_W = 2
 
 -- Same surface and border values as UI.CreateTextButton, so the group list
 -- matches the rest of the options window.
-local CARD_BORDER_COLOR = { 0.25, 0.25, 0.28, 1 }
+Shared.BUFF_BORDER_COLOR = { 0, 1, 1, 1 }
+Shared.BUFF_SUFFIX = "  |cff00ffff" .. L["(B)"] .. "|r"
+local CARD_BORDER_COLOR = UI.OUTLINE
 local HEADER_BG_COLOR = { 0.05, 0.05, 0.055, 0.95 }
 local HEADER_BG_HOVER_COLOR = { 0.095, 0.095, 0.105, 0.95 }
 local BODY_BG_COLOR = { 0.03, 0.03, 0.035, 0.9 }
@@ -589,11 +602,11 @@ local SELECTED_ROW_BG_COLOR = { 1, 0.82, 0, 0.08 }
 local DELETE_IDLE_COLOR = { 0.5, 0.5, 0.5, 1 }
 local DELETE_HOVER_COLOR = { 1, 0.267, 0.267, 1 }
 
-local function CreateEdges(frame, layer, sides)
+local function CreateEdges(frame, layer, sides, color)
     local edges = {}
     for _, side in ipairs(sides) do
         local tex = frame:CreateTexture(nil, layer)
-        tex:SetColorTexture(unpack(CARD_BORDER_COLOR))
+        tex:SetColorTexture(unpack(color or CARD_BORDER_COLOR))
         if side == "TOP" or side == "BOTTOM" then
             tex:SetPoint(side .. "LEFT", 0, 0)
             tex:SetPoint(side .. "RIGHT", 0, 0)
@@ -674,7 +687,7 @@ function Shared.StyleQuietDeleteButton(button, iconSize, tooltipText)
     return icon
 end
 
-function Shared.CreateExpandableHeader(parent)
+function Shared.CreateExpandableHeader(parent, borderColor)
     local row = CreateFrame("Frame", nil, parent)
     row:SetSize(GROUP_ROW_W, HEADER_GROUP_H)
 
@@ -682,7 +695,7 @@ function Shared.CreateExpandableHeader(parent)
     local bg = row:CreateTexture(nil, "BACKGROUND")
     bg:SetAllPoints()
     bg:SetColorTexture(unpack(HEADER_BG_COLOR))
-    CreateEdges(row, "BORDER", { "TOP", "BOTTOM", "LEFT", "RIGHT" })
+    CreateEdges(row, "BORDER", { "TOP", "BOTTOM", "LEFT", "RIGHT" }, borderColor)
     local selectedAccent = CreateSelectedAccent(row, 1)
 
     local nameText = row:CreateFontString(nil, "OVERLAY", "CDM_Font14")
@@ -929,30 +942,6 @@ Shared.SCROLL_LEFT_PAD = 54
 Shared.RIGHT_X = 35 + 240 + 40
 Shared.SLIDER_LABEL_W = 120
 Shared.SLIDER_W = 200
-
--- Lines through the Add Group row out to the sidebar divider and panel border,
--- plus one down between the group list and the settings panel.
--- The Add Group button sits at LEFT_INSET, and buttonRow stops rowRightInset short of the page edge.
-function Shared.CreateGroupEditorLines(page, buttonRow, addGroupBtn, rowRightInset)
-    local edges = ns.ConfigContentEdges or { left = 0, right = 0 }
-
-    local leftLine = buttonRow:CreateTexture(nil, "ARTWORK")
-    UI.StyleBorderLine(leftLine)
-    leftLine:SetPoint("LEFT", addGroupBtn, "LEFT", -(Shared.LEFT_INSET + edges.left), 0)
-    leftLine:SetPoint("RIGHT", addGroupBtn, "LEFT", 0, 0)
-
-    local rightLine = buttonRow:CreateTexture(nil, "ARTWORK")
-    UI.StyleBorderLine(rightLine)
-    rightLine:SetPoint("LEFT", addGroupBtn, "RIGHT", 0, 0)
-    rightLine:SetPoint("RIGHT", buttonRow, "RIGHT", rowRightInset + edges.right, 0)
-
-    -- Centered in the gap, which also keeps it clear of the list's scrollbar.
-    local columnX = (Shared.LEFT_INSET + GROUP_ROW_W + Shared.RIGHT_X) / 2
-    local columnLine = buttonRow:CreateTexture(nil, "ARTWORK")
-    UI.StyleBorderLine(columnLine, true)
-    columnLine:SetPoint("TOPLEFT", addGroupBtn, "LEFT", columnX - Shared.LEFT_INSET, 0)
-    columnLine:SetPoint("BOTTOMLEFT", page, "BOTTOMLEFT", columnX, 0)
-end
 
 function Shared.DestroyFrame(frame)
     if not frame then return end
@@ -1228,10 +1217,11 @@ function Shared.CreateGroupEditorPools(parent, config)
     local iconSize = SPELL_ICON_SIZE
     local rowHeight = SPELL_ROW_H
     local highlightAlpha = config and config.highlightAlpha or 0.2
+    local borderColor = config and config.borderColor
     local resetBorder = config and config.resetBorder
 
     local headerPool = Shared.CreateWidgetPool(function(p)
-        local header = Shared.CreateExpandableHeader(p)
+        local header = Shared.CreateExpandableHeader(p, borderColor)
         header.root = header.row
         return header
     end, function(header)
@@ -1248,7 +1238,7 @@ function Shared.CreateGroupEditorPools(parent, config)
         bg:SetAllPoints()
         bg:SetColorTexture(unpack(BODY_BG_COLOR))
         -- No top edge: the header's bottom border closes the card.
-        CreateEdges(gc, "BORDER", { "BOTTOM", "LEFT", "RIGHT" })
+        CreateEdges(gc, "BORDER", { "BOTTOM", "LEFT", "RIGHT" }, borderColor)
         local hl = CreateFrame("Frame", nil, gc, "BackdropTemplate")
         hl:SetAllPoints()
         hl:SetBackdrop({ edgeFile = "Interface\\Buttons\\WHITE8x8", edgeSize = 1 })

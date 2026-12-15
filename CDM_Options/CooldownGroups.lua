@@ -119,12 +119,9 @@ local function SaveAndRefresh()
     suppressPanelRefreshUntil = GetTime() + 0.15
     Shared.SaveVisualRefresh("CD_DATA")
 end
-local DestroyFrame = Shared.DestroyFrame
 local CreateSlider = Shared.CreateSlider
 local LEFT_INSET = Shared.LEFT_INSET
-local LEFT_WIDTH = Shared.LEFT_WIDTH
 local SCROLL_LEFT_PAD = Shared.SCROLL_LEFT_PAD
-local RIGHT_X = Shared.RIGHT_X
 local ICON_SIZE = 30
 local ROW_HEIGHT = Shared.SPELL_ROW_H
 local GROUP_HEADER_H = Shared.GROUP_HEADER_H
@@ -149,7 +146,7 @@ StaticPopupDialogs["CDM_CONFIRM_DELETE_CD_GROUP"] = {
     preferredIndex = 3,
 }
 
-local function CreateCooldownGroupsPanel(subPage, page)
+local function CreateCooldownGroupsPanel(subPage, editor)
     local dbKey = "cooldownGroups"
 
     local si = GetSpecialization()
@@ -164,7 +161,6 @@ local function CreateCooldownGroupsPanel(subPage, page)
     local ShowSpellSettings
     local ShowBarSettings
     local BuildIconGrid
-    local SetCooldownBarView
     local cooldownBarView = "essential"
     local renameLastClickTime = 0
     local renameLastClickGroup = nil
@@ -283,6 +279,13 @@ local function CreateCooldownGroupsPanel(subPage, page)
     local RegisterDropTarget, ClearDropTargets, StartDrag, EndDrag, CancelDrag
     do
         local dragDrop = Shared.CreateDragDropController({
+            editor = editor,
+            canTransfer = function(id, source, target)
+                return target ~= nil and IsCooldownBuffTracked(currentSpecID, id)
+            end,
+            transfer = function(id, source, target, index)
+                editor.ReceiveBuff(id, currentSpecID, source, target, index)
+            end,
             onDrop = function(spellID, sourceGroup, targetGroupIndex, hitDropTarget, targetInsertIndex)
                 if not spellID or not currentSpecID then return end
                 if not hitDropTarget then return end
@@ -310,7 +313,7 @@ local function CreateCooldownGroupsPanel(subPage, page)
                 local groups = EnsureGroups()
                 if not groups then return end
 
-                if not sourceGroup and targetGroupIndex then
+                if not sourceGroup and targetGroupIndex and not IsCooldownBuffTracked(currentSpecID, spellID) then
                     spellID = ResolveCooldownStableBase(spellID)
                 end
 
@@ -422,11 +425,11 @@ local function CreateCooldownGroupsPanel(subPage, page)
 
     -- The viewer is the default selection: it is selected whenever no group or spell is.
     local function IsBarSelected()
-        return not selectedGroupIndex and not selectedSpellID
+        return editor.buffPanel == false and not selectedGroupIndex and not selectedSpellID
     end
 
     local function UpdateBarSelection()
-        local r, g, b, a = 0.35, 0.35, 0.35, 0.7
+        local r, g, b, a = unpack(UI.OUTLINE)
         if IsBarSelected() then r, g, b, a = 1, 0.82, 0, 0.8 end
         for _, line in ipairs(iconBarBorders) do
             line:SetColorTexture(r, g, b, a)
@@ -452,61 +455,8 @@ local function CreateCooldownGroupsPanel(subPage, page)
     local gridIcons = {}
     local gridIconsActive = 0
 
-    local addRowIcon = CreateFrame("Button", nil, iconActionFrame, "BackdropTemplate")
-    addRowIcon:SetBackdrop({ edgeFile = "Interface\\Buttons\\WHITE8X8", edgeSize = 1 })
-    addRowIcon:SetBackdropBorderColor(1, 0.82, 0, 0.45)
-    addRowIcon:SetSize(GRID_CONTROL_SIZE, GRID_CONTROL_SIZE)
-    addRowIcon:SetPoint("TOPLEFT", iconActionFrame, "TOPLEFT", GRID_FRAME_INSET, -GRID_FRAME_INSET)
-    local addRowBackground = addRowIcon:CreateTexture(nil, "BACKGROUND")
-    addRowBackground:SetAllPoints()
-    addRowBackground:SetColorTexture(0.12, 0.1, 0.035, 0.8)
-
-    local addRowPlusH = addRowIcon:CreateTexture(nil, "ARTWORK", nil, 2)
-    addRowPlusH:SetSize(10, 2)
-    addRowPlusH:SetPoint("CENTER")
-    addRowPlusH:SetColorTexture(1, 0.82, 0, 1)
-    local addRowPlusV = addRowIcon:CreateTexture(nil, "ARTWORK", nil, 2)
-    addRowPlusV:SetSize(2, 10)
-    addRowPlusV:SetPoint("CENTER")
-    addRowPlusV:SetColorTexture(1, 0.82, 0, 1)
-    local addRowHighlight = addRowIcon:CreateTexture(nil, "HIGHLIGHT")
-    addRowHighlight:SetAllPoints()
-    addRowHighlight:SetColorTexture(1, 0.82, 0, 0.12)
-    local rotateBarIcon = CreateFrame("Button", nil, iconViewFrame, "BackdropTemplate")
-    rotateBarIcon:SetBackdrop({ edgeFile = "Interface\\Buttons\\WHITE8X8", edgeSize = 1 })
-    rotateBarIcon:SetBackdropBorderColor(1, 0.82, 0, 0.45)
-    rotateBarIcon:SetSize(GRID_CONTROL_SIZE, GRID_CONTROL_SIZE)
-    local rotateArrow = rotateBarIcon:CreateTexture(nil, "ARTWORK")
-    rotateArrow:SetPoint("CENTER")
-    rotateArrow:SetSize(12, 12)
-    rotateArrow:SetTexture("Interface\\AddOns\\CDM\\Media\\Textures\\collapse")
-    rotateArrow:SetDesaturated(false)
-    rotateArrow:SetVertexColor(1, 0.82, 0, 1)
-    function rotateBarIcon:SetArrowDirection(direction)
-        rotateArrow:SetRotation(direction == "up" and math.pi or 0)
-    end
-    rotateBarIcon:SetArrowDirection("down")
-    rotateBarIcon:SetPoint("TOPLEFT", iconViewFrame, "TOPLEFT", GRID_FRAME_INSET, -GRID_FRAME_INSET)
-    rotateBarIcon:SetAlpha(1)
-    addRowIcon:SetAlpha(1)
-    local rotateBarBackground = rotateBarIcon:CreateTexture(nil, "BACKGROUND")
-    rotateBarBackground:SetAllPoints()
-    rotateBarBackground:SetColorTexture(0.12, 0.1, 0.035, 0.8)
-    local rotateBarHighlight = rotateBarIcon:CreateTexture(nil, "HIGHLIGHT")
-    rotateBarHighlight:SetAllPoints()
-    rotateBarHighlight:SetColorTexture(1, 0.82, 0, 0.12)
-    rotateBarIcon:SetScript("OnClick", function()
-        SetCooldownBarView(cooldownBarView == "essential" and "utility" or "essential")
-    end)
-    rotateBarIcon:HookScript("OnEnter", function(self)
-        local currentLabel = cooldownBarView == "essential" and "Essential" or "Utility"
-        local nextLabel = cooldownBarView == "essential" and "Utility" or "Essential"
-        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-        GameTooltip:SetText(currentLabel .. " cooldowns")
-        GameTooltip:AddLine("Click to show " .. nextLabel, 0.75, 0.75, 0.75)
-        GameTooltip:Show()
-    end)
-    rotateBarIcon:HookScript("OnLeave", function() GameTooltip:Hide() end)
+    local addRowIcon = UI.CreateViewerAddButton(iconActionFrame)
+    local viewerSelector = UI.CreateViewerSelector(iconViewFrame, function() return cooldownBarView end)
 
     local function AcquireGridIcon()
         gridIconsActive = gridIconsActive + 1
@@ -564,54 +514,23 @@ local function CreateCooldownGroupsPanel(subPage, page)
         end
     end
 
-    local buttonRow = CreateFrame("Frame", nil, subPage)
-    buttonRow:SetPoint("TOPLEFT", iconGridLayoutAnchor, "BOTTOMLEFT", 0, -6)
-    buttonRow:SetPoint("TOPRIGHT", subPage, "TOPRIGHT", -10, 0)
-    buttonRow:SetHeight(26)
-
+    editor.cooldownStrip = iconBarFrame
     local function UpdateGridVisibility()
-        buttonRow:ClearAllPoints()
-        if currentSpecID == playerSpecID then
-            iconBarFrame:Show()
-            iconViewFrame:Show()
-            iconGridFrame:Show()
-            iconActionFrame:Show()
-            buttonRow:SetPoint("TOPLEFT", iconGridLayoutAnchor, "BOTTOMLEFT", 0, -6)
-            buttonRow:SetPoint("TOPRIGHT", subPage, "TOPRIGHT", -10, 0)
-        else
-            iconBarFrame:Hide()
-            iconViewFrame:Hide()
-            iconGridFrame:Hide()
-            iconActionFrame:Hide()
-            buttonRow:SetPoint("TOPLEFT", subPage, "TOPLEFT", LEFT_INSET, -16)
-            buttonRow:SetPoint("TOPRIGHT", subPage, "TOPRIGHT", -10, 0)
-        end
+        iconBarFrame:SetShown(not editor.buffs and currentSpecID == playerSpecID)
     end
 
-    local leftScroll = CreateFrame("ScrollFrame", "CDM_CDGroups_LeftScroll", subPage, "ScrollFrameTemplate")
-    UI.StyleScrollBar(leftScroll)
-    leftScroll:SetPoint("TOPLEFT", buttonRow, "BOTTOMLEFT", -SCROLL_LEFT_PAD, -4)
-    leftScroll:SetPoint("BOTTOMLEFT", subPage, "BOTTOMLEFT", LEFT_INSET - SCROLL_LEFT_PAD, 20)
-    leftScroll:SetWidth(LEFT_WIDTH + SCROLL_LEFT_PAD)
+    local leftChild = editor.groups
+    local RegisterRightPanelDropdown = editor.panel.RegisterDropdown
+    local function CreateRightScrollContent(height, reuse)
+        editor.Activate(false)
+        return editor.panel.CreateScrollContent(height, reuse)
+    end
 
-    local leftChild = CreateFrame("Frame", nil, leftScroll)
-    leftChild:SetSize(LEFT_WIDTH + SCROLL_LEFT_PAD, 1200)
-    leftScroll:SetScrollChild(leftChild)
-
-    local rightPanel = CreateFrame("Frame", nil, subPage)
-    rightPanel:SetPoint("TOPLEFT", buttonRow, "BOTTOMLEFT", RIGHT_X - LEFT_INSET, -4)
-    rightPanel:SetPoint("BOTTOMRIGHT", -10, 20)
-
-    local rightPlaceholder = rightPanel:CreateFontString(nil, "OVERLAY", "CDM_Font14")
-    rightPlaceholder:SetPoint("TOP", 0, -20)
-    rightPlaceholder:SetText(L["Select a group or spell to edit settings"])
-    UI.SetTextMuted(rightPlaceholder)
-
-    local RegisterRightPanelDropdown, CreateRightScrollContent
-    do
-        local rpm = Shared.CreateRightPanelManager(rightPanel, rightPlaceholder, DestroyFrame)
-        RegisterRightPanelDropdown = rpm.RegisterDropdown
-        CreateRightScrollContent = rpm.CreateScrollContent
+    function editor.ClearCooldownSelection()
+        local refresh = selectedGroupIndex or selectedSpellID
+        selectedGroupIndex, selectedSpellID, selectedSpellGroupIndex = nil, nil, nil
+        UpdateBarSelection()
+        if refresh then RefreshLeftPanelIfNeeded() end
     end
 
     ShowBarSettings = function(reuseContent)
@@ -1721,6 +1640,42 @@ local function CreateCooldownGroupsPanel(subPage, page)
         end
     end
 
+    -- Promoted buffs keep their aura settings in ungroupedBuffOverrides.
+    function editor.ImportBuff(id, spec, target, index)
+        local groups = GetSpecGroups()
+        local group = groups and groups[target]
+        if spec ~= currentSpecID or not group or not Shared.IsUsableSpellID(id) then return end
+        PreserveBuffOverridesForCooldownRow(id)
+        SetCooldownBuffTracked(spec, id, true)
+        for i, other in ipairs(groups) do
+            if i ~= target then Shared.RemoveSpellFromGroupList(other.spells, id) end
+        end
+        group.spells = group.spells or {}
+        Shared.InsertSpellInGroupList(group.spells, id, index)
+        expandedGroups[target] = true
+        API:Refresh("BUFF_DATA")
+        SaveAndRefresh()
+        editor.BuffMoved(id)
+        RefreshLeftPanelIfNeeded()
+    end
+
+    function editor.ReleaseBuff(id, spec, source)
+        if currentSpecID ~= spec or not IsCooldownBuffTracked(spec, id) then return end
+        local groups = GetSpecGroups()
+        local group = source and groups and groups[source]
+        if source and not group then return end
+        if group then Shared.RemoveSpellFromGroupList(group.spells, id) end
+        SetCooldownBuffTracked(currentSpecID, id, false)
+        RemoveUngroupedOrderEntry(id)
+        if selectedSpellID == id then
+            selectedSpellID, selectedSpellGroupIndex = nil, nil
+            ShowBarSettings()
+        end
+        SaveAndRefresh()
+        RefreshLeftPanelIfNeeded()
+        return true
+    end
+
     local function ShowAddRowMenu()
         MenuUtil.CreateContextMenu(addRowIcon, function(_, rootDescription)
             rootDescription:CreateTitle("Add Icon")
@@ -1966,7 +1921,6 @@ local function CreateCooldownGroupsPanel(subPage, page)
 
         local cfgColor = CDM_C.GetConfigValue("borderColor", { r = 0, g = 0, b = 0, a = 1 })
         local isPromotedBuff = IsCooldownBuffTracked(currentSpecID, spellID)
-        UI.SetBuffBadge(widget.iconContainer, isPromotedBuff)
         if widget.iconContainer.border then
             local promotedColor = isPromotedBuff
                 and CDM.GetSpellBorderColor and CDM:GetSpellBorderColor(currentSpecID, spellID)
@@ -2015,10 +1969,11 @@ local function CreateCooldownGroupsPanel(subPage, page)
         widget.nameText:ClearAllPoints()
         widget.nameText:SetPoint("LEFT", widget.iconContainer, "RIGHT", 8, 0)
         widget.nameText:SetPoint("RIGHT", widget.removeBtn:IsShown() and widget.removeBtn or row, widget.removeBtn:IsShown() and "LEFT" or "RIGHT", widget.removeBtn:IsShown() and -2 or -4, 0)
-        widget.nameText:SetText((trinketSlot and trinketName)
+        local spellName = (trinketSlot and trinketName)
             or (customItemID and customItemName)
             or nativeItemName
-            or C_Spell.GetSpellName(displayID) or L["Unknown"])
+            or C_Spell.GetSpellName(displayID) or L["Unknown"]
+        widget.nameText:SetText(isPromotedBuff and (spellName .. Shared.BUFF_SUFFIX) or spellName)
         local isSelected = selectedSpellID == spellID and selectedSpellGroupIndex == sourceGroup
         Shared.SetSpellRowSelected(widget, isSelected)
         if isSelected then UI.SetTextWhite(widget.nameText)
@@ -2046,9 +2001,9 @@ local function CreateCooldownGroupsPanel(subPage, page)
 
         UpdateGridVisibility()
         local showAddIcon = currentSpecID == playerSpecID and cooldownBarView == "essential"
-        local showRotateIcon = currentSpecID == playerSpecID
+        local showSelector = currentSpecID == playerSpecID
         addRowIcon:SetShown(showAddIcon)
-        rotateBarIcon:SetShown(showRotateIcon)
+        viewerSelector:SetShown(showSelector)
         if currentSpecID ~= playerSpecID then return end
 
         local spells = GetUngroupedSpellsFromViewers()
@@ -2096,15 +2051,9 @@ local function CreateCooldownGroupsPanel(subPage, page)
         addRowIcon:ClearAllPoints()
         addRowIcon:SetSize(iconSize, iconSize)
         addRowIcon:SetPoint("TOPLEFT", iconActionFrame, "TOPLEFT", iconGap - GRID_FRAME_INSET, -GRID_FRAME_INSET)
-        rotateBarIcon:ClearAllPoints()
-        rotateBarIcon:SetSize(iconSize, iconSize)
-        rotateBarIcon:SetPoint("TOPLEFT", iconViewFrame, "TOPLEFT", GRID_FRAME_INSET, -GRID_FRAME_INSET)
-        rotateBarIcon:SetArrowDirection(cooldownBarView == "essential" and "down" or "up")
-        local arrowSize = math.floor(iconSize * 0.375 / 2) * 2
-        rotateArrow:SetSize(arrowSize, arrowSize)
-        local plusLength = math.floor(iconSize * 0.3125 / 2) * 2
-        addRowPlusH:SetSize(plusLength, 2)
-        addRowPlusV:SetSize(2, plusLength)
+        viewerSelector:ClearAllPoints()
+        viewerSelector:SetSize(iconSize, iconSize)
+        viewerSelector:SetPoint("TOPLEFT", iconViewFrame, "TOPLEFT", GRID_FRAME_INSET, -GRID_FRAME_INSET)
 
         local function GetSlotPosition(slotIndex)
             local row = math.floor((slotIndex - 1) / columns)
@@ -2198,24 +2147,12 @@ local function CreateCooldownGroupsPanel(subPage, page)
 
         UpdateGridOverrideBorders()
 
-        rotateBarIcon:Show()
+        viewerSelector:Show()
 
         if showAddIcon then
             addRowIcon:Show()
         end
 
-    end
-
-    SetCooldownBarView = function(view)
-        if view == cooldownBarView then return end
-        cooldownBarView = view
-        if selectedSpellID and not selectedSpellGroupIndex then
-            selectedSpellID = nil
-            ClearRightPanel()
-        elseif IsBarSelected() then
-            ShowBarSettings()
-        end
-        RefreshAll()
     end
 
     local function BuildGroupsPanel()
@@ -2400,13 +2337,18 @@ local function CreateCooldownGroupsPanel(subPage, page)
                     RefreshLeftPanelIfNeeded()
                 end)
 
+                RegisterDropTarget(h.row, groupIndex, {
+                    label = string.format(L["Move to %s"], displayName),
+                    insertIndex = #(groupData.spells or {}) + 1,
+                })
                 yOff = yOff - GROUP_HEADER_H
 
                 if isExpanded then
                     local groupContainerWidget = groupContainerPool:Acquire(lc)
                     local groupContainer = groupContainerWidget.root
                     groupContainer:ClearAllPoints()
-                    groupContainer:SetPoint("TOPLEFT", SCROLL_LEFT_PAD, yOff)                    local spells = groupData.spells
+                    groupContainer:SetPoint("TOPLEFT", SCROLL_LEFT_PAD, yOff)
+                    local spells = groupData.spells
                     local targetLabel = string.format(L["Move to %s"], groupData.name or L["Group"])
                     RegisterDropTarget(groupContainer, groupIndex, {
                         label = targetLabel,
@@ -2459,16 +2401,12 @@ local function CreateCooldownGroupsPanel(subPage, page)
             end
         end
 
-        lc:SetHeight(math.abs(yOff) + 40)
+        lc:SetHeight(math.max(1, math.abs(yOff)))
+        editor.ResizeList()
     end
 
     do
-        local addGroupBtn = UI.CreateTextButton(buttonRow)
-        addGroupBtn:SetSize(Shared.GROUP_ROW_W, 22)
-        addGroupBtn:SetPoint("LEFT", 0, 0)
-        addGroupBtn:SetText(L["Add Group"])
-        Shared.CreateGroupEditorLines(subPage, buttonRow, addGroupBtn, 10)
-
+        local addGroupBtn = editor.addGroup
         addGroupBtn:SetScript("OnClick", function()
             local specGroups = EnsureGroups()
             if not specGroups then return end
@@ -2522,6 +2460,7 @@ local function CreateCooldownGroupsPanel(subPage, page)
         RegisterViewerCallbacks()
         RefreshCurrentSpecID()
         RefreshAll()
+        if editor.buffPanel then return end
         if selectedGroupIndex then
             ShowGroupSettings(selectedGroupIndex)
         elseif selectedSpellID then
@@ -2537,7 +2476,7 @@ local function CreateCooldownGroupsPanel(subPage, page)
         CancelDrag()
     end)
 
-    subPage:SetScript("OnMouseUp", function()
+    subPage:HookScript("OnMouseUp", function()
         EndDrag()
     end)
 
@@ -2555,6 +2494,7 @@ local function CreateCooldownGroupsPanel(subPage, page)
 
     -- A hidden panel picks up the selection from its OnShow handler.
     function ns.SelectCooldownGroup(groupIndex)
+        editor.SetViewer(false)
         selectedGroupIndex = groupIndex
         selectedSpellID = nil
         selectedSpellGroupIndex = nil
@@ -2564,11 +2504,20 @@ local function CreateCooldownGroupsPanel(subPage, page)
         RefreshLeftPanelIfNeeded()
     end
 
-    function ns.SelectCooldownBar(view)
+    function editor.HasGroupSelection()
+        return selectedGroupIndex or (selectedSpellID and selectedSpellGroupIndex) or editor.HasBuffSelection()
+    end
+
+    function ns.SelectCooldownBar(view, keepGroup)
+        editor.SetViewer(false)
+        if view == "essential" or view == "utility" then cooldownBarView = view end
+        if keepGroup and editor.HasGroupSelection() then
+            RefreshLeftPanelIfNeeded()
+            return
+        end
         selectedGroupIndex = nil
         selectedSpellID = nil
         selectedSpellGroupIndex = nil
-        if view == "essential" or view == "utility" then cooldownBarView = view end
         if not subPage:IsShown() then return end
         RefreshCurrentSpecID()
         ShowBarSettings()

@@ -293,10 +293,7 @@ local function CreateBarsTab(page)
 
     local headerControls
     local editingBar, editingScroll
-    local headerDivider = page:CreateTexture(nil, "ARTWORK")
-    UI.StyleDivider(headerDivider)
-    headerDivider:SetPoint("TOPLEFT", browserFrame, "BOTTOMLEFT", 0, -6)
-    headerDivider:SetPoint("TOPRIGHT", browserFrame, "BOTTOMRIGHT", 0, -6)
+    UI.CreatePagePanels(page, browserFrame, PAGE_INSET, -4)
 
     -- Settings area fills everything under the strip.
     local settingsPanel = CreateFrame("Frame", nil, page)

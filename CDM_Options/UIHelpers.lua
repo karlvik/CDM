@@ -15,40 +15,81 @@ local WHITE = CDM_C.WHITE or { r = 1, g = 1, b = 1, a = 1 }
 
 local colorSwatchesByKey = {}
 
-local function CreateControlSurface(frame)
-    local function Texture(layer)
-        local texture = frame:CreateTexture(nil, layer)
-        return texture
-    end
+UI.OUTLINE = { 0.21, 0.21, 0.23, 1 }
 
-    local background = Texture("BACKGROUND")
-    background:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, 0)
-    background:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", 0, 0)
+local function CreateEdges(frame, region)
     local borders = {}
-    local top = Texture("BORDER")
-    top:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, 0)
-    top:SetPoint("TOPRIGHT", frame, "TOPRIGHT", 0, 0)
+    local top = frame:CreateTexture(nil, "BORDER")
+    top:SetPoint("TOPLEFT", region, "TOPLEFT", 0, 0)
+    top:SetPoint("TOPRIGHT", region, "TOPRIGHT", 0, 0)
     top:SetHeight(1)
-    local bottom = Texture("BORDER")
-    bottom:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", 0, 0)
-    bottom:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", 0, 0)
+    local bottom = frame:CreateTexture(nil, "BORDER")
+    bottom:SetPoint("BOTTOMLEFT", region, "BOTTOMLEFT", 0, 0)
+    bottom:SetPoint("BOTTOMRIGHT", region, "BOTTOMRIGHT", 0, 0)
     bottom:SetHeight(1)
-    local left = Texture("BORDER")
-    left:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, 0)
-    left:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", 0, 0)
+    local left = frame:CreateTexture(nil, "BORDER")
+    left:SetPoint("TOPLEFT", region, "TOPLEFT", 0, 0)
+    left:SetPoint("BOTTOMLEFT", region, "BOTTOMLEFT", 0, 0)
     left:SetWidth(1)
-    local right = Texture("BORDER")
-    right:SetPoint("TOPRIGHT", frame, "TOPRIGHT", 0, 0)
-    right:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", 0, 0)
+    local right = frame:CreateTexture(nil, "BORDER")
+    right:SetPoint("TOPRIGHT", region, "TOPRIGHT", 0, 0)
+    right:SetPoint("BOTTOMRIGHT", region, "BOTTOMRIGHT", 0, 0)
     right:SetWidth(1)
     borders[1], borders[2], borders[3], borders[4] = top, bottom, left, right
-    return background, borders
+    return borders
+end
+
+function UI.OutlinePanel(frame, region)
+    for _, edge in ipairs(CreateEdges(frame, region)) do
+        edge:SetColorTexture(unpack(UI.OUTLINE))
+    end
+end
+
+-- Separate fills keep the artwork continuous through the gaps. Anchor the
+-- lower panels to the header so they follow changes in the bar browser height.
+function UI.CreatePagePanels(page, header, rightInset, offsetY, columnX)
+    local edges = ns.ConfigContentEdges
+    local left, right = -edges.left + 4, edges.right
+    local top, point, x, y = page, "TOPLEFT", left, 0
+    if header then
+        local strip = page:CreateTexture(nil, "BACKGROUND", nil, -8)
+        strip:SetColorTexture(0.055, 0.055, 0.065, 0.42)
+        strip:SetPoint("TOPLEFT", page, "TOPLEFT", left, 0)
+        strip:SetPoint("BOTTOMRIGHT", header, "BOTTOMRIGHT", rightInset + right, offsetY)
+        UI.OutlinePanel(page, strip)
+        top, point, x, y = strip, "BOTTOMLEFT", 0, -4
+    end
+    if columnX then
+        local list = page:CreateTexture(nil, "BACKGROUND", nil, -8)
+        list:SetColorTexture(0.05, 0.05, 0.06, 0.54)
+        list:SetPoint("TOPLEFT", top, point, x, y)
+        list:SetPoint("BOTTOMRIGHT", page, "BOTTOMLEFT", columnX - 2, 0)
+        UI.OutlinePanel(page, list)
+        top, point, x, y = list, "TOPRIGHT", 4, 0
+    end
+    local settings = page:CreateTexture(nil, "BACKGROUND", nil, -8)
+    settings:SetColorTexture(0.07, 0.07, 0.08, 0.54)
+    settings:SetPoint("TOPLEFT", top, point, x, y)
+    settings:SetPoint("BOTTOMRIGHT", page, "BOTTOMRIGHT", right, 0)
+    UI.OutlinePanel(page, settings)
+    page.hasPanelBackground = true
+end
+
+local function CreateControlSurface(frame)
+    local background = frame:CreateTexture(nil, "BACKGROUND")
+    background:SetAllPoints()
+    return background, CreateEdges(frame, frame)
 end
 
 local function SetControlBorder(borders, r, g, b, a)
     for _, border in ipairs(borders) do
         border:SetColorTexture(r, g, b, a or 1)
     end
+end
+
+local function SetIdleBorder(borders, enabled)
+    local color = UI.OUTLINE
+    SetControlBorder(borders, color[1], color[2], color[3], enabled and 1 or 0.45)
 end
 
 local function CreateChevron(frame, point, relativeTo, relativePoint, x, y)
@@ -64,13 +105,13 @@ local function CreateChevron(frame, point, relativeTo, relativePoint, x, y)
 end
 
 function UI.StyleDivider(texture)
-    texture:SetColorTexture(0.25, 0.25, 0.27, 0.6)
+    texture:SetColorTexture(0.21, 0.21, 0.23, 0.85)
     texture:SetHeight(1)
 end
 
 -- Same color and thickness as the idle outline of UI.CreateTextButton.
 function UI.StyleBorderLine(texture, vertical)
-    texture:SetColorTexture(0.25, 0.25, 0.28, 1)
+    texture:SetColorTexture(unpack(UI.OUTLINE))
     if vertical then
         texture:SetWidth(1)
     else
@@ -123,7 +164,7 @@ local function StyleAcquiredMenu(menu)
         insets = { left = 1, right = 1, top = 1, bottom = 1 },
     })
     background:SetBackdropColor(0.06, 0.06, 0.065, 1)
-    background:SetBackdropBorderColor(0.28, 0.28, 0.31, 1)
+    background:SetBackdropBorderColor(unpack(UI.OUTLINE))
     background:Show()
 
     UI.StyleScrollBar(menu, menu.ScrollBox)
@@ -197,10 +238,65 @@ local function StyleMenuDescription(description)
     end
 end
 
-function UI.CreateDropdown(parent, fontObject)
+local function CreateDropdownBase(parent)
     local dropdown = CreateFrame("DropdownButton", nil, parent, "WowStyle1DropdownTemplate")
     dropdown.Background:Hide()
     dropdown.Arrow:Hide()
+    -- Keep the intrinsic dropdown's selection, refresh and submenu behavior.
+    dropdown.menuMixin = ConfigMenuStyle
+    local setupMenu = dropdown.SetupMenu
+    function dropdown:SetupMenu(generator)
+        setupMenu(self, function(owner, rootDescription)
+            rootDescription:AddMenuAcquiredCallback(StyleAcquiredMenu)
+            generator(owner, rootDescription)
+            StyleMenuDescription(rootDescription)
+        end)
+    end
+    dropdown:HookScript("OnHide", function(self) self:CloseMenu() end)
+    return dropdown
+end
+
+function UI.CreateViewerSelector(parent, getView)
+    local dropdown = CreateDropdownBase(parent)
+    dropdown:SetMenuAnchor(AnchorUtil.CreateAnchor("TOPRIGHT", dropdown, "TOPLEFT", -4, 0))
+    dropdown.Text:Hide()
+    local background, borders = CreateControlSurface(dropdown)
+    background:SetColorTexture(0.12, 0.1, 0.035, 0.8)
+    SetControlBorder(borders, 1, 0.82, 0, 0.45)
+    local highlight = dropdown:CreateTexture(nil, "HIGHLIGHT")
+    highlight:SetAllPoints()
+    highlight:SetColorTexture(1, 0.82, 0, 0.12)
+    local arrow = dropdown:CreateTexture(nil, "ARTWORK")
+    arrow:SetPoint("CENTER")
+    dropdown:HookScript("OnSizeChanged", function(_, width)
+        local size = math.max(2, math.floor(width * 0.5 / 2) * 2)
+        arrow:SetSize(size, size)
+    end)
+    arrow:SetTexture("Interface\\AddOns\\CDM\\Media\\Textures\\sliderarrow")
+    arrow:SetVertexColor(1, 0.82, 0, 1)
+    local function Closed() arrow:SetTexCoord(0, 1, 0, 1) end
+    dropdown:RegisterCallback(DropdownButtonMixin.Event.OnMenuOpen, function()
+        arrow:SetTexCoord(1, 0, 0, 1)
+    end)
+    dropdown:RegisterCallback(DropdownButtonMixin.Event.OnMenuClose, Closed)
+    Closed()
+    UI.SetupValueDropdown(dropdown, {
+        { value = "essential", label = L["Essential"] },
+        { value = "utility", label = L["Utility"] },
+        { value = "buffs", label = L["Buffs"] },
+    }, getView, function(view)
+        if view == getView() then return end
+        if view == "buffs" then
+            ns.SelectBuffViewer(true)
+        else
+            ns.SelectCooldownBar(view, true)
+        end
+    end)
+    return dropdown
+end
+
+function UI.CreateDropdown(parent, fontObject)
+    local dropdown = CreateDropdownBase(parent)
     dropdown.Text:SetFontObject(fontObject or "CDM_Font12")
     dropdown.Text:ClearAllPoints()
     dropdown.Text:SetPoint("LEFT", 10, 0)
@@ -217,27 +313,16 @@ function UI.CreateDropdown(parent, fontObject)
         if active then
             SetControlBorder(borders, GOLD.r, GOLD.g, GOLD.b, 0.55)
         else
-            SetControlBorder(borders, 0.25, 0.25, 0.28, enabled and 1 or 0.45)
+            SetIdleBorder(borders, enabled)
         end
         local c = enabled and 0.75 or 0.35
         left:SetColorTexture(c, c, c, 1)
         right:SetColorTexture(c, c, c, 1)
     end
 
-    -- Keep the intrinsic dropdown's selection, refresh and submenu behavior.
-    dropdown.menuMixin = ConfigMenuStyle
-    local setupMenu = dropdown.SetupMenu
-    function dropdown:SetupMenu(generator)
-        setupMenu(self, function(owner, rootDescription)
-            rootDescription:AddMenuAcquiredCallback(StyleAcquiredMenu)
-            generator(owner, rootDescription)
-            StyleMenuDescription(rootDescription)
-        end)
-    end
     hooksecurefunc(dropdown, "OnButtonStateChanged", UpdateStyle)
     dropdown:RegisterCallback(DropdownButtonMixin.Event.OnMenuOpen, UpdateStyle)
     dropdown:RegisterCallback(DropdownButtonMixin.Event.OnMenuClose, UpdateStyle)
-    dropdown:HookScript("OnHide", function(self) self:CloseMenu() end)
     UpdateStyle()
     return dropdown
 end
@@ -332,7 +417,7 @@ local function StyleEditBox(editBox, surface)
         elseif state == 3 then
             SetControlBorder(borders, GOLD.r, GOLD.g, GOLD.b, 0.35)
         else
-            SetControlBorder(borders, 0.25, 0.25, 0.28, enabled and 1 or 0.45)
+            SetIdleBorder(borders, enabled)
         end
     end
 
@@ -364,6 +449,34 @@ function UI.ApplyCrossIcon(button)
     return icon
 end
 
+function UI.CreateViewerAddButton(parent)
+    local button = CreateFrame("Button", nil, parent)
+    local background, borders = CreateControlSurface(button)
+    background:SetColorTexture(0.75, 0.75, 0.75, 0.07)
+    SetControlBorder(borders, 0.75, 0.75, 0.75, 0.32)
+
+    -- Keep both strokes aligned to the same pixel grid at small icon sizes.
+    local horizontal = button:CreateTexture(nil, "OVERLAY")
+    local vertical = button:CreateTexture(nil, "OVERLAY")
+    horizontal:SetPoint("CENTER")
+    vertical:SetPoint("CENTER")
+    button:HookScript("OnSizeChanged", function(_, width)
+        local length = CDM.Pixel.SnapEven(width * 0.4)
+        local weight = CDM.Pixel.SnapEven(width * 0.1)
+        horizontal:SetSize(length, weight)
+        vertical:SetSize(weight, length)
+    end)
+    local function Tint(r, g, b)
+        horizontal:SetColorTexture(r, g, b, 1)
+        vertical:SetColorTexture(r, g, b, 1)
+    end
+    local function RestoreColor() Tint(0.2, 1, 0.35) end
+    button:HookScript("OnEnter", function() Tint(0.6, 1, 0.65) end)
+    button:HookScript("OnLeave", RestoreColor)
+    RestoreColor()
+    return button
+end
+
 function UI.CreateConfigWindow(parent, name)
     local frame = CreateFrame("Frame", name, parent, "BackdropTemplate")
     frame:SetBackdrop({
@@ -372,7 +485,7 @@ function UI.CreateConfigWindow(parent, name)
         edgeSize = 1,
     })
     frame:SetBackdropColor(0.035, 0.035, 0.04, 0.96)
-    frame:SetBackdropBorderColor(0.3, 0.3, 0.32, 1)
+    frame:SetBackdropBorderColor(unpack(UI.OUTLINE))
 
     local closeButton = CreateFrame("Button", nil, frame)
     closeButton:SetSize(24, 24)
@@ -421,7 +534,7 @@ function UI.CreateTextButton(parent, tint)
             text:SetTextColor(1, 1, 1, 1)
         else
             background:SetColorTexture(0.05, 0.05, 0.055, 0.95)
-            SetControlBorder(borders, 0.25, 0.25, 0.28, 1)
+            SetControlBorder(borders, unpack(UI.OUTLINE))
             text:SetTextColor(0.85, 0.85, 0.85, 1)
         end
         if tint and button:IsEnabled() then
@@ -850,7 +963,7 @@ function UI.CreateModernCheckbox(parent, label, initialValue, onChange)
             SetControlBorder(borders, GOLD.r, GOLD.g, GOLD.b, 0.6)
         else
             background:SetColorTexture(0.05, 0.05, 0.055, 0.95)
-            SetControlBorder(borders, 0.25, 0.25, 0.28, 1)
+            SetControlBorder(borders, unpack(UI.OUTLINE))
         end
 
         fill:SetShown(checked and true or false)
@@ -1613,12 +1726,7 @@ function UI.CreateSubTabBar(parent, tabs, initialTab, fixedTabWidth, pageLevel)
     barFrame:SetHeight(barHeight)
 
     if pageLevel then
-        local edges = ns.ConfigContentEdges or { left = 0, right = 0 }
-        local baseline = barFrame:CreateTexture(nil, "ARTWORK")
-        UI.StyleBorderLine(baseline)
-        -- Sits just below the bar so the selected tab's underline stays inside the tab.
-        baseline:SetPoint("TOPLEFT", barFrame, "BOTTOMLEFT", -(BAR_INSET + edges.left), 0)
-        baseline:SetPoint("TOPRIGHT", barFrame, "BOTTOMRIGHT", BAR_INSET + edges.right, 0)
+        UI.CreatePagePanels(parent, barFrame, BAR_INSET, 0)
     end
 
     local subPages = {}

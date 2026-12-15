@@ -1361,11 +1361,11 @@ local function GetSettingsTarget(key)
             if ns.SelectCooldownGroup then ns.SelectCooldownGroup(cooldownGroup) end
         end
     elseif key == "buff" then
-        return "buffgroups", function()
+        return "layout", function()
             if ns.SelectBuffViewer then ns.SelectBuffViewer() end
         end
     elseif buffGroup then
-        return "buffgroups", function()
+        return "layout", function()
             if ns.SelectBuffGroup then ns.SelectBuffGroup(buffGroup) end
         end
     elseif key == "buff_bar" then

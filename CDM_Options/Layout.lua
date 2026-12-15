@@ -99,12 +99,70 @@ function ns.RenderCooldownBarSettings(ctx)
 end
 
 local function CreateLayoutTab(page)
-    local cooldownsPage = CreateFrame("Frame", nil, page)
-    cooldownsPage:SetAllPoints()
-    cooldownsPage.controls = {}
-    if ns._CreateCooldownGroupsPanel then
-        ns._CreateCooldownGroupsPanel(cooldownsPage, page)
+    local Shared = ns.GroupEditorShared
+    -- Both editors share a scroll child and settings panel. The visible strip
+    -- and the owner of the selected group can differ.
+    local editor = { buffs = false, buffPanel = false, targets = {} }
+    local buttons = CreateFrame("Frame", nil, page)
+    local stripBottom = -(16 + 40 + 2 * 6 + 6)
+    buttons:SetPoint("TOPLEFT", Shared.LEFT_INSET, stripBottom)
+    buttons:SetPoint("TOPRIGHT", -10, stripBottom)
+    buttons:SetHeight(26)
+    local actions = CreateFrame("Frame", nil, buttons)
+    actions:SetPoint("LEFT")
+    actions:SetSize(Shared.GROUP_ROW_W, 26)
+    local function AddButton(label, point)
+        local button = UI.CreateTextButton(actions)
+        button:SetSize((Shared.GROUP_ROW_W - 4) / 2, 22)
+        button:SetPoint(point)
+        button:SetText(label)
+        return button
     end
+    editor.addGroup = AddButton(L["Add Group"], "LEFT")
+    editor.addBuffGroup = AddButton(L["Add Buff Group"], "RIGHT")
+    local columnX = (Shared.LEFT_INSET + Shared.GROUP_ROW_W + Shared.RIGHT_X) / 2
+    UI.CreatePagePanels(page, buttons, 10, buttons:GetHeight() / 2 + 2, columnX)
+
+    local scroll = CreateFrame("ScrollFrame", "CDM_CDGroups_LeftScroll", page, "ScrollFrameTemplate")
+    UI.StyleScrollBar(scroll)
+    scroll:SetPoint("TOPLEFT", buttons, "BOTTOMLEFT", -Shared.SCROLL_LEFT_PAD, -4)
+    scroll:SetPoint("BOTTOMLEFT", page, "BOTTOMLEFT", Shared.LEFT_INSET - Shared.SCROLL_LEFT_PAD, 20)
+    local width = Shared.LEFT_WIDTH + Shared.SCROLL_LEFT_PAD
+    scroll:SetWidth(width)
+    local list = CreateFrame("Frame", nil, scroll)
+    list:SetSize(width, 1)
+    scroll:SetScrollChild(list)
+    local function Section()
+        local section = CreateFrame("Frame", nil, list)
+        section:SetSize(width, 1)
+        return section
+    end
+    editor.groups = Section()
+    editor.buffGroups = Section()
+    editor.groups:SetPoint("TOPLEFT")
+    editor.buffGroups:SetPoint("TOPLEFT", editor.groups, "BOTTOMLEFT")
+    function editor.ResizeList()
+        list:SetHeight(editor.groups:GetHeight() + editor.buffGroups:GetHeight() + 40)
+    end
+
+    local right = CreateFrame("Frame", nil, page)
+    right:SetPoint("TOPLEFT", buttons, "BOTTOMLEFT", Shared.RIGHT_X - Shared.LEFT_INSET, -4)
+    right:SetPoint("BOTTOMRIGHT", -10, 20)
+    local placeholder = right:CreateFontString(nil, "OVERLAY", "CDM_Font14")
+    editor.panel = Shared.CreateRightPanelManager(right, placeholder, Shared.DestroyFrame)
+    function editor.Activate(buffPanel)
+        if editor.buffPanel == buffPanel then return end
+        editor.buffPanel = buffPanel
+        if buffPanel then editor.ClearCooldownSelection() else editor.ClearBuffSelection() end
+    end
+    function editor.SetViewer(buffs)
+        editor.buffs = buffs
+        editor.buffStrip:SetShown(buffs)
+        editor.cooldownStrip:SetShown(not buffs)
+    end
+    ns._CreateBuffGroupsPanel(page, editor)
+    ns._CreateCooldownGroupsPanel(page, editor)
+    editor.SetViewer(false)
 end
 
 API:RegisterConfigTab("layout", L["Cooldowns"], CreateLayoutTab, 2)
