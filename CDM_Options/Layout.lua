@@ -46,7 +46,8 @@ function ns.RenderCooldownBarSettings(ctx)
         b.SizeSlider(L["Row 2 Height"], "sizeEssRow2", "h")
     end
 
-    b.Header(L["Text"], false, 10)
+    b.y = b.y - 10
+    b.Title(L["Text"])
     b.Header(L["Cooldown"], true)
     -- The cooldown color is shared by both viewers.
     b.Swatch(L["Color"], "cooldownColor")
@@ -165,4 +166,4 @@ local function CreateLayoutTab(page)
     editor.SetViewer(false)
 end
 
-API:RegisterConfigTab("layout", L["Cooldowns"], CreateLayoutTab, 2)
+API:RegisterConfigTab("layout", L["CDM"], CreateLayoutTab, 2)

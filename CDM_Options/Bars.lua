@@ -1055,6 +1055,34 @@ local function CreateBarsTab(page)
         RefreshSelection()
     end
 
+    function page.OpenSearchSection(id, kind)
+        local groups = GetGroups()
+        if not groups or not groups[1] then return end
+        if id == "group" then
+            SelectGroup(selectedGroupIndex or selectedBarGroupIndex or 1)
+            return
+        end
+        local function Matches(bar)
+            return bar and (not kind or (bar.barType == M.TYPE_STACK) == (kind == "stack"))
+        end
+        if not Matches(selectedBar) then
+            for index, group in ipairs(groups) do
+                for _, bar in ipairs(group.bars or {}) do
+                    if Matches(bar) then
+                        selectedBar, selectedBarGroupIndex = bar, index
+                        selectedGroupIndex, browserGroupIndex = nil, index
+                        break
+                    end
+                end
+                if Matches(selectedBar) then break end
+            end
+        end
+        if not Matches(selectedBar) then return end
+        barSettingsTab = id
+        RefreshAll()
+        RefreshSelection()
+    end
+
     local function RenameGroup(index)
         if not index then return end
         if browserGroupIndex ~= index then SelectGroup(index) end

@@ -402,10 +402,13 @@ local function CreateGlowTab(page)
     end
 
     local glowColor = BuildGlowSettings(glowSection, UpdateHeight)
+    function page.OpenSearchSection(_, _, header)
+        return header == "Pandemic Display" and pandemicSection or glowSection
+    end
     local pandemicColor = BuildPandemicSettings(pandemicSection, UpdateHeight)
     CreateGlowPreview(glowSection, glowColor, false)
     CreateGlowPreview(pandemicSection, pandemicColor, true)
     UpdateHeight()
 end
 
-API:RegisterConfigTab("glow", L["Glow/Pandemic"], CreateGlowTab, 6)
+API:RegisterConfigTab("glow", L["Glows"], CreateGlowTab, 6)

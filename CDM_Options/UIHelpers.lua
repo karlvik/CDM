@@ -427,7 +427,7 @@ end
 
 -- Flat replacement for InputBoxTemplate. The frame bounds are the visible box;
 -- the template's art extended 5px past the left edge.
-function UI.CreateEditBox(parent, fontObject)
+function UI.CreateEditBox(parent, fontObject, panelOutline)
     local editBox = CreateFrame("EditBox", nil, parent)
     editBox:SetFontObject(fontObject or "CDM_Font14")
     editBox:SetTextInsets(6, 6, 0, 0)
@@ -436,8 +436,35 @@ function UI.CreateEditBox(parent, fontObject)
     editBox:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
     editBox:SetScript("OnEditFocusGained", function(self) self:HighlightText() end)
     editBox:SetScript("OnEditFocusLost", function(self) self:HighlightText(0, 0) end)
-    StyleEditBox(editBox)
+    if panelOutline then
+        -- Inset the fill by one physical pixel so all edges snap together.
+        local outline = editBox:CreateTexture(nil, "BACKGROUND")
+        outline:SetAllPoints()
+        outline:SetColorTexture(unpack(UI.OUTLINE))
+        local fill = editBox:CreateTexture(nil, "BORDER")
+        fill:SetColorTexture(0.025, 0.025, 0.03, 1)
+        editBox:HookScript("OnShow", function()
+            local px = CDM.Pixel.GetSize() * UIParent:GetEffectiveScale() / editBox:GetEffectiveScale()
+            fill:SetPoint("TOPLEFT", px, -px)
+            fill:SetPoint("BOTTOMRIGHT", -px, px)
+        end)
+    else
+        StyleEditBox(editBox)
+    end
     return editBox
+end
+
+local headerGlowSizes = { anchor2 = 36, wrench2 = 38, eye2 = 40, ["cross-small-white"] = 38 }
+
+function UI.AddHeaderGlow(button, icon, name)
+    local glow = button:CreateTexture(nil, "BACKGROUND")
+    glow:SetTexture("Interface\\AddOns\\CDM\\Media\\Textures\\" .. name .. "_halo.png")
+    local size = headerGlowSizes[name] or 40
+    glow:SetSize(size, size)
+    glow:SetAlpha(0.14)
+    glow:SetPoint("CENTER", icon, "CENTER")
+    glow:SetVertexColor(icon:GetVertexColor())
+    return glow
 end
 
 function UI.ApplyCrossIcon(button)
@@ -492,7 +519,7 @@ function UI.CreateConfigWindow(parent, name)
     closeButton:SetPoint("TOPRIGHT", -8, -8)
     closeButton:SetFrameLevel(frame:GetFrameLevel() + 20)
 
-    UI.ApplyCrossIcon(closeButton)
+    closeButton.icon = UI.ApplyCrossIcon(closeButton)
 
     closeButton:SetScript("OnClick", function() frame:Hide() end)
     closeButton:SetScript("OnEnter", function(self)
@@ -592,6 +619,7 @@ function UI.CreateColorSwatch(parent, label, key, scope)
         colorSwatchesByKey[key] = setmetatable({}, { __mode = "k" })
     end
     colorSwatchesByKey[key][frame] = true
+    frame.searchSwatch = { key = key, scope = scope, button = button }
 
     function frame:UpdateColor(r, g, b, a)
         button:SetBackdropColor(r, g, b, a)
@@ -734,6 +762,7 @@ function UI.CreateModernSlider(parent, label, minVal, maxVal, currentVal, onValu
 
     local panel = CreateFrame("Frame", nil, parent)
     panel:SetSize(lw + 4 + sw, 40)
+    panel.searchRange = { minVal, maxVal }
 
     panel.Label = panel:CreateFontString(nil, "ARTWORK", "CDM_Font14")
     panel.Label:SetPoint("LEFT", 0, 0)
@@ -818,6 +847,7 @@ function UI.CreateModernSliderPrecise(parent, label, minVal, maxVal, currentVal,
     end
 
     local factor = 10 ^ valueDecimals
+    panel.searchRange = { minVal, maxVal, valueStep, valueDecimals, factor }
     local function RoundNearest(value)
         if value >= 0 then
             return math.floor(value + 0.5)

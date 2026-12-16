@@ -587,18 +587,15 @@ local SPELL_ROW_INSET = 1
 local SPELL_ROW_PAD = 8
 local SPELL_ROW_H = 32
 local SPELL_ICON_SIZE = 28
-local SELECTED_ACCENT_W = 2
 
 -- Same surface and border values as UI.CreateTextButton, so the group list
 -- matches the rest of the options window.
-Shared.BUFF_BORDER_COLOR = { 0, 1, 1, 1 }
 Shared.BUFF_SUFFIX = "  |cff00ffff" .. L["(B)"] .. "|r"
 local CARD_BORDER_COLOR = UI.OUTLINE
 local HEADER_BG_COLOR = { 0.05, 0.05, 0.055, 0.95 }
 local HEADER_BG_HOVER_COLOR = { 0.095, 0.095, 0.105, 0.95 }
 local BODY_BG_COLOR = { 0.03, 0.03, 0.035, 0.9 }
-local SELECTED_ACCENT_COLOR = { 1, 0.82, 0, 0.8 }
-local SELECTED_ROW_BG_COLOR = { 1, 0.82, 0, 0.08 }
+local SELECTED_ROW_BG_COLOR = { 0.8, 0.8, 0.8, 0.13 }
 local DELETE_IDLE_COLOR = { 0.5, 0.5, 0.5, 1 }
 local DELETE_HOVER_COLOR = { 1, 0.267, 0.267, 1 }
 
@@ -621,14 +618,12 @@ local function CreateEdges(frame, layer, sides, color)
     return edges
 end
 
-local function CreateSelectedAccent(frame, inset)
-    local accent = frame:CreateTexture(nil, "ARTWORK")
-    accent:SetPoint("TOPLEFT", inset, -inset)
-    accent:SetPoint("BOTTOMLEFT", inset, inset)
-    accent:SetWidth(SELECTED_ACCENT_W)
-    accent:SetColorTexture(unpack(SELECTED_ACCENT_COLOR))
-    accent:Hide()
-    return accent
+local function CreateSelectionBackground(frame)
+    local bg = frame:CreateTexture(nil, "BACKGROUND", nil, 1)
+    bg:SetAllPoints()
+    bg:SetColorTexture(unpack(SELECTED_ROW_BG_COLOR))
+    bg:Hide()
+    return bg
 end
 
 -- Two rotated bars, matching the chevron drawn by UI.CreateDropdown.
@@ -696,7 +691,7 @@ function Shared.CreateExpandableHeader(parent, borderColor)
     bg:SetAllPoints()
     bg:SetColorTexture(unpack(HEADER_BG_COLOR))
     CreateEdges(row, "BORDER", { "TOP", "BOTTOM", "LEFT", "RIGHT" }, borderColor)
-    local selectedAccent = CreateSelectedAccent(row, 1)
+    local selectedBg = CreateSelectionBackground(row)
 
     local nameText = row:CreateFontString(nil, "OVERLAY", "CDM_Font14")
     nameText:SetJustifyH("LEFT")
@@ -754,7 +749,7 @@ function Shared.CreateExpandableHeader(parent, borderColor)
         expandBtn = expandBtn,
         chevron = chevron,
         previews = previews,
-        selectedAccent = selectedAccent,
+        selectedBg = selectedBg,
     }
 end
 
@@ -794,7 +789,7 @@ function Shared.ConfigureExpandableHeader(header, yOff, isExpanded, displayName,
         UI.SetTextMuted(header.nameText)
     end
 
-    header.selectedAccent:SetShown(isSelected and true or false)
+    header.selectedBg:SetShown(isSelected and true or false)
     header.deleteBtn:Show()
     header.selectBtn:Show()
     header.expandBtn:Show()
@@ -802,7 +797,6 @@ end
 
 function Shared.SetSpellRowSelected(widget, isSelected)
     widget.selectedBg:SetShown(isSelected and true or false)
-    widget.selectedAccent:SetShown(isSelected and true or false)
 end
 
 function Shared.SetupRenameEditBox(headerRow, bgLeft, rightAnchor, nameText, currentName, onCommit, onCancel)
@@ -1269,11 +1263,7 @@ function Shared.CreateGroupEditorPools(parent, config)
         hoverBg:SetAllPoints()
         hoverBg:SetColorTexture(1, 1, 1, 0.04)
         hoverBg:Hide()
-        local selectedBg = row:CreateTexture(nil, "BACKGROUND", nil, 1)
-        selectedBg:SetAllPoints()
-        selectedBg:SetColorTexture(unpack(SELECTED_ROW_BG_COLOR))
-        selectedBg:Hide()
-        local selectedAccent = CreateSelectedAccent(row, 0)
+        local selectedBg = CreateSelectionBackground(row)
 
         local iconContainer = CreateFrame("Frame", nil, row)
         iconContainer:SetSize(iconSize, iconSize)
@@ -1316,7 +1306,6 @@ function Shared.CreateGroupEditorPools(parent, config)
         return {
             root = row,
             selectedBg = selectedBg,
-            selectedAccent = selectedAccent,
             iconContainer = iconContainer,
             iconTex = iconTex,
             removeBtn = removeBtn,

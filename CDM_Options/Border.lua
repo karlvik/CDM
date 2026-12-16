@@ -58,6 +58,11 @@ local function BuildBorders(subPage, page)
     local content, scrollFrame = UI.CreateScrollableTab(subPage, "CDM_StylingScrollFrame", 520)
     local scrollChild = scrollFrame:GetScrollChild()
     local sections = {}
+    local expanders = {}
+    function page.OpenSearchSection(_, _, header, restore)
+        local expand = expanders[L[header]]
+        if expand then return expand(restore) end
+    end
 
     local function UpdateScrollHeight()
         local height = 40
@@ -108,6 +113,18 @@ local function BuildBorders(subPage, page)
             contentHeight = height
             body:SetHeight(height)
             UpdateSection()
+        end
+        expanders[label] = function(restore)
+            if stylingExpanded[key] then return section end
+            if restore then
+                restore[#restore + 1] = function()
+                    stylingExpanded[key] = false
+                    UpdateSection()
+                end
+            end
+            stylingExpanded[key] = true
+            UpdateSection()
+            return section
         end
         header:SetScript("OnClick", function()
             stylingExpanded[key] = not stylingExpanded[key]

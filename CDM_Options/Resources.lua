@@ -116,6 +116,7 @@ local SECONDARY_COLOR_FIELDS = {
 local USES_RECHARGE_TEXT = {
     Flurry = true, FireBlast = true, Prescience = true,
 }
+ns.ResourceRechargeBars = USES_RECHARGE_TEXT
 
 local LEFT_INSET = Shared.LEFT_INSET or 35
 local SLIDER_LABEL_W = 180
@@ -1057,6 +1058,24 @@ local function CreateResourcesTab(page, tabId)
     end
 
     ns.SelectResourceBar = SelectBar
+    function page.OpenSearchSection(id, resource, header)
+        if id == "conditions" and not subTabs.tabButtons[id]:IsShown()
+            or header == "Tag (Value Text)" and not resource and USES_RECHARGE_TEXT[selectedBarKey]
+            or header == "Ticks" and not CDM.CONST.BAR_KEYS_SUPPORTING_TICKS[selectedBarKey] then
+            resource = "Mana"
+        end
+        if resource then
+            for _, class in ipairs({ "General", playerClass }) do
+                for _, key in ipairs(CDM.CLASS_BARS[class] or {}) do
+                    if key == resource and key ~= selectedBarKey then SelectBar(class, key) end
+                end
+            end
+        end
+        if subTabs.tabButtons[id]:IsShown() then
+            subTabs.selectTab(id)
+            return subTabs.subPages[id]
+        end
+    end
 end
 
 API:RegisterConfigTab("resources", L["Resources"], CreateResourcesTab, 10)

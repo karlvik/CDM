@@ -1409,7 +1409,6 @@ local function CreateBuffGroupsPanel(page, editor)
 
     local headerPool, groupContainerPool, emptyRowPool, spellRowPool =
         Shared.CreateGroupEditorPools(leftChild, {
-            borderColor = Shared.BUFF_BORDER_COLOR,
             highlightAlpha = 0.2,
             resetBorder = function(border) ApplyConfiguredBorderColor(border) end,
         })
@@ -2074,7 +2073,7 @@ local function CreateBuffGroupsPanel(page, editor)
         if cbEntry then
             displayName = displayName .. "  |cff888888" .. cbEntry.duration .. "s|r"
         end
-        nameText:SetText(displayName)
+        nameText:SetText(displayName .. Shared.BUFF_SUFFIX)
         local isSelected = selectedSpellID == spellID and selectedSpellGroupIndex == sourceGroup
         Shared.SetSpellRowSelected(widget, isSelected)
         if isSelected then
@@ -2174,6 +2173,7 @@ local function CreateBuffGroupsPanel(page, editor)
                 local h = headerPool:Acquire(lc)
                 Shared.ConfigureExpandableHeader(h, yOff, isExpanded, displayName .. Shared.BUFF_SUFFIX, selectedGroupIndex == groupIndex,
                     previewTextures)
+                h.nameText:SetTextColor(0, 1, 1)
 
                 if renameActiveGroupIndex == groupIndex then
                     renameActiveEditBox = Shared.SetupRenameEditBox(
@@ -2524,7 +2524,8 @@ function ns.RenderBuffViewerSettings(ctx)
     b.SizeSlider(L["Icon Width"], "sizeBuff", "w")
     b.SizeSlider(L["Icon Height"], "sizeBuff", "h")
 
-    b.Header(L["Text"], false, 10)
+    b.y = b.y - 10
+    b.Title(L["Text"])
     b.Header(L["Cooldown"], true)
     b.Swatch(L["Color"], "buffCooldownColor")
     b.DBSlider(L["Font Size"], "buffCooldownFontSize", 8, 32, "STYLE")

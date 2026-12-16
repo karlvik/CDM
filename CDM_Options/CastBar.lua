@@ -13,6 +13,11 @@ local function CreateCastBarTab(page, tabId)
     local scrollContent = scrollFrame:GetScrollChild()
 
     local sections = {}
+    local searchSections = {}
+    function page.OpenSearchSection(_, _, header, restore)
+        local expand = searchSections[header == "Warning Text" and L["Icon/Ticks"] or L[header]]
+        if expand then return expand(restore) end
+    end
 
     local function UpdateScrollHeight()
         local height = 20 + 26 + 20 + 20
@@ -64,6 +69,18 @@ local function CreateCastBarTab(page, tabId)
             arrow:SetRotation(expanded and 0 or math.pi / 2)
             section:SetHeight(expanded and (30 + contentHeight) or 24)
             UpdateScrollHeight()
+        end
+        searchSections[label] = function(restore)
+            if castBarExpanded[key] then return section end
+            if restore then
+                restore[#restore + 1] = function()
+                    castBarExpanded[key] = false
+                    UpdateSection()
+                end
+            end
+            castBarExpanded[key] = true
+            UpdateSection()
+            return section
         end
         header:SetScript("OnClick", function()
             castBarExpanded[key] = not castBarExpanded[key]

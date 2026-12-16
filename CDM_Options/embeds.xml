@@ -3,6 +3,7 @@
     <Script file="UIHelpers.lua"/>
     <Script file="ConfigKeys.lua"/>
     <Script file="ConfigFrame.lua"/>
+    <Script file="SettingsSearch.lua"/>
     <Script file="Layout.lua"/>
     <Script file="PandemicGlow.lua"/>
     <Script file="Border.lua"/>
