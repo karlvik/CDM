@@ -454,19 +454,6 @@ function UI.CreateEditBox(parent, fontObject, panelOutline)
     return editBox
 end
 
-local headerGlowSizes = { anchor2 = 36, wrench2 = 38, eye2 = 40, ["cross-small-white"] = 38 }
-
-function UI.AddHeaderGlow(button, icon, name)
-    local glow = button:CreateTexture(nil, "BACKGROUND")
-    glow:SetTexture("Interface\\AddOns\\CDM\\Media\\Textures\\" .. name .. "_halo.png")
-    local size = headerGlowSizes[name] or 40
-    glow:SetSize(size, size)
-    glow:SetAlpha(0.14)
-    glow:SetPoint("CENTER", icon, "CENTER")
-    glow:SetVertexColor(icon:GetVertexColor())
-    return glow
-end
-
 function UI.ApplyCrossIcon(button)
     local icon = button:CreateTexture(nil, "ARTWORK")
     icon:SetPoint("CENTER")

@@ -197,14 +197,6 @@ local function CreateConfigFrame()
     ConfigFrame:SetBackdropColor(0, 0, 0, 0)
     ConfigFrame:SetBackdropBorderColor(0, 0, 0, 1)
     ConfigFrame:SetSize(920, 720)
-    local artwork = ConfigFrame:CreateTexture(nil, "BACKGROUND", nil, 1)
-    artwork:SetPoint("TOPLEFT", 1, -1)
-    artwork:SetPoint("BOTTOMRIGHT", -1, 1)
-    artwork:SetTexture("Interface\\AddOns\\CDM\\Media\\Textures\\CDMbackground")
-    -- Center the 4:3 artwork stored in the top 768 rows of the square texture.
-    local inset = (1 - 918 / 718 * 0.75) / 2
-    artwork:SetTexCoord(inset, 1 - inset, 0, 0.75)
-    artwork:SetAlpha(0.25)
     ConfigFrame:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
     ConfigFrame:SetFrameStrata("HIGH")
     ConfigFrame:Hide()
@@ -243,7 +235,6 @@ local function CreateConfigFrame()
     titleContainer:SetHeight(39)
     titleContainer:SetFrameLevel(ConfigFrame:GetFrameLevel() + 10)
 
-    -- Keep both fills beneath the continuous window artwork.
     local headerFill = ConfigFrame:CreateTexture(nil, "BACKGROUND")
     headerFill:SetPoint("TOPLEFT", 1, -1)
     headerFill:SetPoint("BOTTOMRIGHT", titleContainer, "BOTTOMRIGHT", -1, 0)
@@ -262,18 +253,14 @@ local function CreateConfigFrame()
         icon:SetPoint("CENTER")
         icon:SetTexture("Interface\\AddOns\\" .. ADDON_NAME .. "\\Media\\Textures\\" .. textureName .. "_header.png")
         icon:SetVertexColor(0.988, 0.804, 0.004, 1)
-        local glow = UI.AddHeaderGlow(button, icon, textureName)
         button:HookScript("OnEnter", function()
             icon:SetVertexColor(1, 0.94, 0.25, 1)
-            glow:SetVertexColor(icon:GetVertexColor())
         end)
         local function UpdateEnabledState()
             icon:SetAlpha(button:IsEnabled() and 1 or 0.35)
-            glow:SetShown(button:IsEnabled())
         end
         button:HookScript("OnLeave", function()
             icon:SetVertexColor(0.988, 0.804, 0.004, 1)
-            glow:SetVertexColor(icon:GetVertexColor())
             UpdateEnabledState()
         end)
         hooksecurefunc(button, "Enable", UpdateEnabledState)
@@ -315,7 +302,6 @@ local function CreateConfigFrame()
     close:SetSize(26, 32)
     close.icon:SetSize(32, 32)
     close.icon:SetTexture("Interface\\AddOns\\CDM\\Media\\Textures\\cross-small-white_header.png")
-    UI.AddHeaderGlow(close, close.icon, "cross-small-white")
     close:SetPoint("RIGHT", titleContainer, "RIGHT", -5, 0)
     editModeBtn:SetPoint("RIGHT", close, "LEFT")
     cdmBtn:SetPoint("RIGHT", editModeBtn, "LEFT")
@@ -374,6 +360,13 @@ local function CreateConfigFrame()
     UI.OutlinePanel(Sidebar, sidebarFill)
     versionText:SetPoint("BOTTOMRIGHT", sidebarFill, "BOTTOMRIGHT", -10, 8)
 
+    local cornerLogo = Sidebar:CreateTexture(nil, "BACKGROUND", nil, 4)
+    cornerLogo:SetTexture("Interface\\AddOns\\CDM\\Media\\Textures\\cdmtranspback.png")
+    cornerLogo:SetPoint("BOTTOMLEFT", sidebarFill, "BOTTOMLEFT", 1, 1)
+    cornerLogo:SetSize(174, 116)
+    cornerLogo:SetDesaturated(true)
+    cornerLogo:SetAlpha(0.25)
+
     local function CreateDots(parent, opacity)
         local dots = parent:CreateTexture(nil, "BACKGROUND", nil, 3)
         dots:SetTexture("Interface\\AddOns\\CDM\\Media\\Textures\\halftone.png", "REPEAT", "CLAMP")
@@ -383,9 +376,6 @@ local function CreateConfigFrame()
         return dots
     end
 
-    local logoDots = CreateDots(titleContainer, 0.24)
-    logoDots:SetPoint("TOPLEFT", 1, -1)
-    logoDots:SetPoint("BOTTOMLEFT", 1, 0)
     local iconDots = CreateDots(titleContainer, 0.14)
     local accent = CDM_C.GOLD
     iconDots:SetVertexColor(accent.r, accent.g, accent.b, 0.14)
@@ -397,11 +387,8 @@ local function CreateConfigFrame()
         local width = math.min(1024, (titleContainer:GetWidth() - 2) / pixel)
         local height = (titleContainer:GetHeight() - 1) / pixel
         if width <= 0 or height <= 0 then return end
-        logoDots:SetWidth(width * pixel)
         iconDots:SetWidth(width * pixel)
-        -- Mirror the native-resolution fade at the two outer edges.
         local u, v = height / 128, 1 - width / 1024
-        logoDots:SetTexCoord(0, 1, u, 1, 0, v, u, v)
         iconDots:SetTexCoord(0, v, u, v, 0, 1, u, 1)
     end
     titleContainer:HookScript("OnSizeChanged", LayoutHeaderDots)
@@ -412,14 +399,9 @@ local function CreateConfigFrame()
     titleLogo:SetSize(90, 35)
     titleLogo:SetPoint("LEFT", titleContainer, "LEFT", 4, 0)
 
-    local function CreateSidebarDots(edge, inset, opacity)
-        local dots = CreateDots(Sidebar, opacity)
-        dots:SetPoint(edge .. "LEFT", sidebarFill, edge .. "LEFT", 1, inset)
-        dots:SetPoint(edge .. "RIGHT", sidebarFill, edge .. "RIGHT", -1, inset)
-        return dots
-    end
-    local topDots = CreateSidebarDots("TOP", -1, 0.07)
-    local bottomDots = CreateSidebarDots("BOTTOM", 1, 0.22)
+    local bottomDots = CreateDots(Sidebar, 0.11)
+    bottomDots:SetPoint("BOTTOMLEFT", sidebarFill, "BOTTOMLEFT", 1, 1)
+    bottomDots:SetPoint("BOTTOMRIGHT", sidebarFill, "BOTTOMRIGHT", -1, 1)
 
     -- Keep the dots at native pixel size and crop the empty top of the PNG.
     local function LayoutSidebarDots()
@@ -427,9 +409,7 @@ local function CreateConfigFrame()
         local width = (Sidebar:GetWidth() + SIDEBAR_PADDING - 2) / pixel
         local height = math.min(1024, (Sidebar:GetHeight() - 2) / pixel)
         if width <= 0 or height <= 0 then return end
-        topDots:SetHeight(height * pixel)
         bottomDots:SetHeight(height * pixel)
-        topDots:SetTexCoord(0, width / 128, 1, 1 - height / 1024)
         bottomDots:SetTexCoord(0, width / 128, 1 - height / 1024, 1)
     end
     Sidebar:HookScript("OnSizeChanged", LayoutSidebarDots)
