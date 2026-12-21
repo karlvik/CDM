@@ -5,11 +5,9 @@ local ns = Runtime._OptionsNS
 local CDM = Runtime
 local UI = ns.ConfigUI
 local L = Runtime.L
-local switchDropdown = nil
+local switchDropdown, showRenamePrompt
 local copyDropdown = nil
-local deleteDropdown = nil
 local defaultDropdown = nil
-local renameEditBox = nil
 local profilePage = nil
 local specToggle = nil
 local specSection = nil
@@ -48,12 +46,97 @@ local function PrintActionError(errCode)
     print("|cffff0000[CDM]|r " .. MapProfileActionError(errCode))
 end
 
+local function CreateRenamePrompt()
+    local popup = UI.CreateModalOverlay()
+    local window = popup.window
+    window:SetSize(340, 168)
+    local title = UI.CreateHeader(window, L["Rename Profile"])
+    title:SetPoint("TOPLEFT", 18, -24)
+
+    local edit = UI.CreateEditBox(window)
+    edit:SetSize(304, 26)
+    edit:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -12)
+    edit:SetMaxLetters(50)
+    local status = window:CreateFontString(nil, "ARTWORK", "CDM_Font12")
+    status:SetPoint("TOPLEFT", edit, "BOTTOMLEFT", 0, -6)
+    UI.SetTextError(status)
+
+    local sourceName
+    local function Submit()
+        local name = edit:GetText():match("^%s*(.-)%s*$")
+        if name == sourceName then
+            popup:Hide()
+            return
+        end
+        local ok, err = API:RenameProfile(name, sourceName)
+        if ok then
+            popup:Hide()
+        else
+            status:SetText(MapProfileActionError(err))
+        end
+    end
+
+    local rename = UI.CreateTextButton(window)
+    rename:SetSize(90, 26)
+    rename:SetPoint("BOTTOMRIGHT", -116, 18)
+    rename:SetText(L["Rename"])
+    rename:SetScript("OnClick", Submit)
+    local cancel = UI.CreateTextButton(window)
+    cancel:SetSize(90, 26)
+    cancel:SetPoint("BOTTOMRIGHT", -18, 18)
+    cancel:SetText(L["Cancel"])
+    local function Close() popup:Hide() end
+    cancel:SetScript("OnClick", Close)
+    edit:SetScript("OnEscapePressed", Close)
+    edit:SetScript("OnEnterPressed", Submit)
+    popup:HookScript("OnHide", function() edit:ClearFocus() end)
+
+    return function(name)
+        sourceName = name
+        status:SetText("")
+        edit:SetText(name)
+        popup:Show()
+        edit:SetFocus()
+    end
+end
+
+local function AddProfileAction(row, offset, texture, label, onClick)
+    local button = MenuTemplates.AttachBasicButton(row, 24, 24)
+    button:SetPoint("RIGHT", offset, 0)
+    button:SetNormalTexture("Interface\\AddOns\\CDM\\Media\\Textures\\" .. texture)
+    local icon = button:GetNormalTexture()
+    icon:ClearAllPoints()
+    icon:SetPoint("CENTER")
+    icon:SetSize(24, 24)
+    if texture == "CloseIcon" then
+        icon:SetVertexColor(1, 0.267, 0.267)
+    else
+        icon:SetVertexColor(1, 1, 1)
+    end
+    icon:SetAlpha(0.8)
+    button:SetScript("OnEnter", function(self)
+        icon:SetAlpha(1)
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:SetText(label)
+        GameTooltip:Show()
+    end)
+    button:SetScript("OnLeave", function()
+        icon:SetAlpha(0.8)
+        GameTooltip:Hide()
+    end)
+    button:SetScript("OnClick", function()
+        GameTooltip:Hide()
+        switchDropdown:CloseMenu()
+        onClick()
+    end)
+end
+
 local function SetupSwitchDropdown(dropdown)
     dropdown:SetupMenu(function(_, rootDescription)
         local profiles = API:GetProfileList()
         local current = API:GetActiveProfileName()
         for _, name in ipairs(profiles) do
-            rootDescription:CreateRadio(name, function()
+            local entry = rootDescription:CreateRadio(name, function()
                 return current == name
             end, function()
                 local ok, errCode = API:SetProfile(name)
@@ -61,8 +144,22 @@ local function SetupSwitchDropdown(dropdown)
                     PrintActionError(errCode)
                 end
             end)
+            entry:AddInitializer(function(row)
+                AddProfileAction(row, -28, "EditIcon", L["Rename"], function()
+                    showRenamePrompt(name)
+                end)
+                if name == current then
+                    AddProfileAction(row, -4, "ResetIcon", L["Reset Profile"], function()
+                        StaticPopup_Show("CDM_CONFIRM_RESET_PROFILE")
+                    end)
+                else
+                    AddProfileAction(row, -4, "CloseIcon", L["Delete Profile"], function()
+                        StaticPopup_Show("CDM_CONFIRM_DELETE_PROFILE", name, nil, { name = name })
+                    end)
+                end
+            end)
         end
-    end)
+    end, 48)
 end
 
 local function SetupProfileDropdown(dropdown, excludeCurrent, onSelect)
@@ -133,19 +230,9 @@ local function RefreshProfilesUI()
         SetupSwitchDropdown(switchDropdown)
     end
 
-    if renameEditBox then
-        renameEditBox:SetText(API:GetActiveProfileName())
-    end
-
     if copyDropdown then
         SetupProfileDropdown(copyDropdown, true, function(name)
             StaticPopup_Show("CDM_CONFIRM_COPY_PROFILE", name, nil, { name = name })
-        end)
-    end
-
-    if deleteDropdown then
-        SetupProfileDropdown(deleteDropdown, true, function(name)
-            StaticPopup_Show("CDM_CONFIRM_DELETE_PROFILE", name, nil, { name = name })
         end)
     end
 
@@ -168,24 +255,27 @@ end
 
 ns.RefreshProfilesTab = RefreshProfilesUI
 
-local function CreateProfileManagementTab(page)
+local function CreateProfilesTab(page)
     profilePage = page
 
     local h2 = UI.CreateHeader(page, L["Current Profile"])
     h2:SetPoint("TOPLEFT", 35, -15)
 
     switchDropdown = UI.CreateDropdown(page)
-    switchDropdown:SetPoint("TOPLEFT", h2, "BOTTOMLEFT", 0, -15)
+    switchDropdown:SetPoint("TOPLEFT", h2, "BOTTOMLEFT", 0, -10)
     switchDropdown:SetWidth(200)
+    showRenamePrompt = CreateRenamePrompt()
     switchDropdown:SetDefaultText(API:GetActiveProfileName())
     SetupSwitchDropdown(switchDropdown)
 
+    local importStatus = ns.CreateProfileTransfers(page, switchDropdown)
+
     local h3 = UI.CreateHeader(page, L["New Profile"])
-    h3:SetPoint("TOPLEFT", switchDropdown, "BOTTOMLEFT", 0, -15)
+    h3:SetPoint("TOPLEFT", importStatus, "BOTTOMLEFT", 0, -10)
 
     local newProfileRow = CreateFrame("Frame", nil, page)
     newProfileRow:SetSize(400, 28)
-    newProfileRow:SetPoint("TOPLEFT", h3, "BOTTOMLEFT", 0, -15)
+    newProfileRow:SetPoint("TOPLEFT", h3, "BOTTOMLEFT", 0, -10)
 
     local newEditBox = UI.CreateEditBox(newProfileRow)
     newEditBox:SetSize(200, 26)
@@ -228,7 +318,7 @@ local function CreateProfileManagementTab(page)
     end)
 
     local h4 = UI.CreateHeader(page, L["Copy From"])
-    h4:SetPoint("TOPLEFT", newProfileRow, "BOTTOMLEFT", 0, -15)
+    h4:SetPoint("TOPLEFT", newProfileRow, "BOTTOMLEFT", 0, -10)
 
     local copyDesc = page:CreateFontString(nil, "ARTWORK", "CDM_Font14")
     copyDesc:SetPoint("TOPLEFT", h4, "BOTTOMLEFT", 0, -10)
@@ -243,88 +333,16 @@ local function CreateProfileManagementTab(page)
         StaticPopup_Show("CDM_CONFIRM_COPY_PROFILE", name, nil, { name = name })
     end)
 
-    local h5 = UI.CreateHeader(page, L["Manage"])
-    h5:SetPoint("TOPLEFT", copyDropdown, "BOTTOMLEFT", 0, -15)
-
-    local renameRow = CreateFrame("Frame", nil, page)
-    renameRow:SetSize(400, 28)
-    renameRow:SetPoint("TOPLEFT", h5, "BOTTOMLEFT", 0, -15)
-
-    renameEditBox = UI.CreateEditBox(renameRow)
-    renameEditBox:SetSize(200, 26)
-    renameEditBox:SetPoint("LEFT", 0, 0)
-    renameEditBox:SetMaxLetters(50)
-    renameEditBox:SetText(API:GetActiveProfileName())
-
-    local renameBtn = UI.CreateTextButton(renameRow)
-    renameBtn:SetSize(80, 26)
-    renameBtn:SetPoint("LEFT", renameEditBox, "RIGHT", 8, 0)
-    renameBtn:SetText(L["Rename"])
-
-    local renameStatus = renameRow:CreateFontString(nil, "ARTWORK", "CDM_Font14")
-    renameStatus:SetPoint("LEFT", renameBtn, "RIGHT", 8, 0)
-
-    renameBtn:SetScript("OnClick", function()
-        local name = renameEditBox:GetText()
-        if not name or name:match("^%s*$") then
-            renameStatus:SetText(L["Enter a name"])
-            UI.SetTextError(renameStatus)
-            return
-        end
-        name = name:match("^%s*(.-)%s*$")
-        if name == API:GetActiveProfileName() then
-            renameStatus:SetText("")
-            return
-        end
-        local ok, errCode = API:RenameProfile(name)
-        if ok then
-            renameStatus:SetText("")
-        else
-            renameStatus:SetText(MapProfileActionError(errCode, L["Already exists"]))
-            UI.SetTextError(renameStatus)
-        end
-    end)
-
-    renameEditBox:SetScript("OnEnterPressed", function(self)
-        renameBtn:Click()
-        self:ClearFocus()
-    end)
-
-    renameEditBox:SetScript("OnEscapePressed", function(self)
-        self:SetText(API:GetActiveProfileName())
-        self:ClearFocus()
-    end)
-
-    local manageRow = CreateFrame("Frame", nil, page)
-    manageRow:SetSize(400, 28)
-    manageRow:SetPoint("TOPLEFT", renameRow, "BOTTOMLEFT", 0, -10)
-
-    local resetBtn = UI.CreateTextButton(manageRow)
-    resetBtn:SetSize(120, 26)
-    resetBtn:SetPoint("LEFT", 0, 0)
-    resetBtn:SetText(L["Reset Profile"])
-    resetBtn:SetScript("OnClick", function()
-        StaticPopup_Show("CDM_CONFIRM_RESET_PROFILE")
-    end)
-
-    deleteDropdown = UI.CreateDropdown(manageRow)
-    deleteDropdown:SetPoint("LEFT", resetBtn, "RIGHT", 12, 0)
-    deleteDropdown:SetWidth(160)
-    deleteDropdown:SetDefaultText(L["Delete Profile..."])
-    SetupProfileDropdown(deleteDropdown, true, function(name)
-        StaticPopup_Show("CDM_CONFIRM_DELETE_PROFILE", name, nil, { name = name })
-    end)
-
     local h6 = UI.CreateHeader(page, L["Default Profile for New Characters"])
-    h6:SetPoint("TOPLEFT", manageRow, "BOTTOMLEFT", 0, -15)
+    h6:SetPoint("TOPLEFT", copyDropdown, "BOTTOMLEFT", 0, -10)
 
     defaultDropdown = UI.CreateDropdown(page)
-    defaultDropdown:SetPoint("TOPLEFT", h6, "BOTTOMLEFT", 0, -15)
+    defaultDropdown:SetPoint("TOPLEFT", h6, "BOTTOMLEFT", 0, -10)
     defaultDropdown:SetWidth(200)
     SetupDefaultProfileDropdown(defaultDropdown)
 
     local h7 = UI.CreateHeader(page, L["Specialization Profiles"])
-    h7:SetPoint("TOPLEFT", defaultDropdown, "BOTTOMLEFT", 0, -15)
+    h7:SetPoint("TOPLEFT", defaultDropdown, "BOTTOMLEFT", 0, -10)
 
     specToggle = UI.CreateModernCheckbox(page, L["Auto-switch profile per specialization"], API:IsSpecProfileEnabled(), function(checked)
         API:SetSpecProfileEnabled(checked)
@@ -361,16 +379,6 @@ local function CreateProfileManagementTab(page)
     if not API:IsSpecProfileEnabled() then
         specSection:Hide()
     end
-end
-
-local function CreateProfilesTab(page)
-    local tabBar = UI.CreateSubTabBar(page, {
-        { id = "manage", label = L["Manage"] },
-        { id = "importexport", label = L["Import/Export"] },
-    }, "manage", nil, true)
-    ns.SelectProfilesSubTab = tabBar.selectTab
-    CreateProfileManagementTab(tabBar.subPages.manage)
-    ns.CreateImportExportTab(tabBar.subPages.importexport)
 end
 
 API:RegisterConfigTab("profiles", L["Profiles"], CreateProfilesTab, 11.5)

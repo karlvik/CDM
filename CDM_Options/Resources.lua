@@ -16,14 +16,6 @@ local function OnResourcesSpecChanged()
 end
 API:RegisterSpecStateHandler(OnResourcesSpecChanged)
 
-local CLASS_DISPLAY_NAMES = {
-    WARRIOR = L["Warrior"], PALADIN = L["Paladin"], HUNTER = L["Hunter"],
-    ROGUE = L["Rogue"], PRIEST = L["Priest"], DEATHKNIGHT = L["Death Knight"],
-    SHAMAN = L["Shaman"], MAGE = L["Mage"], WARLOCK = L["Warlock"],
-    MONK = L["Monk"], DRUID = L["Druid"], DEMONHUNTER = L["Demon Hunter"],
-    EVOKER = L["Evoker"],
-}
-
 local BAR_DISPLAY_NAMES = ns.BAR_DISPLAY_NAMES
 
 local IsBarActiveForSpec = ns.IsBarActiveForSpec
@@ -92,8 +84,6 @@ local SECONDARY_COLOR_FIELDS = {
     Runes = { { key = "rechargingColor", label = L["Recharging"] } },
     Essence = {
         { key = "rechargingColor", label = L["Recharging"] },
-        { key = "nearlyCapColor", label = L["Nearly Capped"] },
-        { key = "capColor", label = L["Capped"] },
     },
     SoulShards = { { key = "rechargingColor", label = L["Partial Fill"] } },
     Flurry = { { key = "rechargingColor", label = L["Recharging"] } },
@@ -123,7 +113,7 @@ local SLIDER_LABEL_W = 180
 local SLIDER_W = 280
 local CONTROL_X = SLIDER_LABEL_W + 4
 
-local function CreateBarColorPicker(parent, label, classKey, barKey, settingKey)
+local function CreateBarColorPicker(parent, label, classKey, barKey, settingKey, compact)
     local color = CDM:GetBarSettingForClass(classKey, barKey, settingKey) or { r = 1, g = 1, b = 1 }
 
     local row = CreateFrame("Frame", nil, parent)
@@ -137,7 +127,11 @@ local function CreateBarColorPicker(parent, label, classKey, barKey, settingKey)
         CDM:SetBarSettingForClass(classKey, barKey, settingKey, { r = r, g = g, b = b, a = a or 1 })
         API:Refresh("RESOURCES")
     end, true)
-    picker:SetPoint("LEFT", row, "LEFT", CONTROL_X, 0)
+    if compact then
+        picker:SetPoint("LEFT", nameText, "RIGHT", 12, 0)
+    else
+        picker:SetPoint("LEFT", row, "LEFT", CONTROL_X, 0)
+    end
 
     row.picker = picker
     row.nameText = nameText
@@ -177,21 +171,21 @@ local function BuildTicksSection(rc, classKey, barKey, startYOff)
 
     local container = CreateFrame("Frame", nil, rc)
     container:SetPoint("TOPLEFT", 0, startYOff)
-    container:SetPoint("RIGHT", rc, "RIGHT", 0, 0)
+    container:SetPoint("TOPRIGHT", rc, "TOPRIGHT", -8, startYOff)
     container:SetHeight(1)
 
     local sectionHeight = 0
+    local header = UI.CreateSectionDivider(container, L["Ticks"])
+    header:SetPoint("TOPLEFT", 0, 0)
+    local placeLabel = container:CreateFontString(nil, "ARTWORK", "CDM_Font14")
+    placeLabel:SetText(L["Tick Placement"])
 
     local function Rebuild()
         UI.ClearChildren(container)
         local cfg = ReadTicksConfig(classKey, barKey)
-        local y = 0
+        local y = -25
 
-        local header = UI.CreateHeader(container, L["Ticks"])
-        header:SetPoint("TOPLEFT", 0, y)
-        y = y - 25
-
-        local enableCB = UI.CreateModernCheckbox(container, L["Show Tick"],
+        local enableCB = UI.CreateBrightCheckbox(container, L["Show Tick"],
             cfg.enabled,
             function(checked)
                 cfg.enabled = checked and true or false
@@ -215,17 +209,15 @@ local function BuildTicksSection(rc, classKey, barKey, startYOff)
 
         y = y - 32
 
-        local thickSlider = UI.CreateModernSlider(container, L["Thickness"], 1, 5,
+        local thickSlider = UI.CreateInlineSlider(container, L["Thickness"], 1, 5,
             cfg.thickness or 2,
             function(v)
                 cfg.thickness = UI.RoundToInt(v)
                 WriteTicksConfig(classKey, barKey, cfg)
             end, SLIDER_LABEL_W, SLIDER_W)
         thickSlider:SetPoint("TOPLEFT", 0, y)
-        y = y - 60
+        y = y - 42
 
-        local placeLabel = container:CreateFontString(nil, "ARTWORK", "CDM_Font14")
-        placeLabel:SetText(L["Tick Placement"])
         placeLabel:SetPoint("TOPLEFT", 0, y)
         y = y - 22
 
@@ -253,7 +245,7 @@ local function BuildTicksSection(rc, classKey, barKey, startYOff)
 
             local delBtn = UI.CreateTextButton(row)
             delBtn:SetSize(20, 20)
-            delBtn:SetText("X")
+            UI.ApplyCrossIcon(delBtn)
             delBtn:SetPoint("LEFT", valBox, "RIGHT", 6, 0)
             delBtn:SetScript("OnClick", function()
                 table.remove(cfg.values, i)
@@ -297,28 +289,31 @@ local function CreateResourcesTab(page, tabId)
     local selectedClassKey = nil
     local selectedBarKey = nil
     page.controls = page.controls or {}
-    local enabled = CDM.db.resourcesEnabled ~= false
-    page.controls.resourcesEnabled = UI.CreateModernCheckbox(
-        page, L["Enable Resources"], enabled,
+    local resourceDropdown = UI.CreateDropdown(page, "CDM_Font14")
+    page.controls.resourceDropdown = resourceDropdown
+    resourceDropdown:SetPoint("TOPLEFT", LEFT_INSET, -13)
+    resourceDropdown:SetSize(260, 30)
+    resourceDropdown:SetDefaultText(L["Select a resource bar to configure"])
+
+    local ShowBarSettings
+    local barEnabled = UI.CreateBrightCheckbox(page, L["Enabled"], false, function(checked)
+        ns.ResourceLoadUI.SetBarEnabled(selectedClassKey, selectedBarKey, checked)
+        ShowBarSettings(selectedClassKey, selectedBarKey)
+    end)
+    barEnabled:SetWidth(130)
+    barEnabled:SetPoint("LEFT", resourceDropdown, "RIGHT", 18, 0)
+
+    local switch = UI.CreateCompactSwitch(page, L["Enable Resources"],
+        function() return CDM.db.resourcesEnabled ~= false end,
         function(checked)
             CDM.db.resourcesEnabled = checked
             API:Refresh("RESOURCES", "LAYOUT")
-        end
-    )
-    page.controls.resourcesEnabled:SetPoint("TOPLEFT", LEFT_INSET + 285, -20)
-    page.controls.resourcesEnabled:SetWidth(170)
-
-    local resourceLabel = page:CreateFontString(nil, "ARTWORK", "CDM_Font14")
-    resourceLabel:SetText(L["Resource"])
-    resourceLabel:SetPoint("TOPLEFT", LEFT_INSET, -27)
-
-    local resourceDropdown = UI.CreateDropdown(page, "CDM_Font14")
-    resourceDropdown:SetPoint("LEFT", resourceLabel, "LEFT", 70, 0)
-    resourceDropdown:SetSize(200, 30)
-    resourceDropdown:SetDefaultText(L["Select a resource bar to configure"])
+        end)
+    switch:SetPoint("TOPRIGHT", page, "TOPRIGHT", -30, -20)
+    page.controls.resourcesEnabled = switch
 
     local rightArea = CreateFrame("Frame", nil, page)
-    rightArea:SetPoint("TOPLEFT", LEFT_INSET, -65)
+    rightArea:SetPoint("TOPLEFT", LEFT_INSET, -55)
     rightArea:SetPoint("BOTTOMRIGHT", -10, 20)
 
     local tabInfo = {
@@ -328,18 +323,18 @@ local function CreateResourcesTab(page, tabId)
         { id = "conditions", label = L["Conditions"] },
         { id = "load", label = L["Load"] },
     }
-    local subTabs = UI.CreateSubTabBar(rightArea, tabInfo, "appearance")
+    local subTabs = UI.CreateSubTabBar(rightArea, tabInfo, "appearance", nil, false, true)
     subTabs.barFrame:ClearAllPoints()
-    subTabs.barFrame:SetPoint("TOPLEFT", 0, -2)
-    subTabs.barFrame:SetPoint("TOPRIGHT", -20, -2)
+    subTabs.barFrame:SetPoint("TOPLEFT", 0, 0)
+    subTabs.barFrame:SetPoint("TOPRIGHT", -20, 0)
 
-    UI.CreatePagePanels(page, subTabs.barFrame, 30, 0)
+    UI.CreatePagePanels(page, subTabs.barFrame, 30, -10)
 
     local managers = {}
     for _, info in ipairs(tabInfo) do
         local pg = subTabs.subPages[info.id]
         pg:ClearAllPoints()
-        pg:SetPoint("TOPLEFT", subTabs.barFrame, "BOTTOMLEFT", 0, -15)
+        pg:SetPoint("TOPLEFT", subTabs.barFrame, "BOTTOMLEFT", 0, -25)
         pg:SetPoint("BOTTOMRIGHT", rightArea, "BOTTOMRIGHT")
         local placeholder = pg:CreateFontString(nil, "ARTWORK", "CDM_Font14")
         placeholder:SetPoint("CENTER")
@@ -347,10 +342,9 @@ local function CreateResourcesTab(page, tabId)
         UI.SetTextMuted(placeholder)
         managers[info.id] = Shared.CreateRightPanelManager(pg, placeholder, Shared.DestroyFrame)
     end
+    subTabs.tabButtons.load:Hide()
     local condPage = subTabs.subPages.conditions
     local condManager = managers.conditions
-    local loadPage = subTabs.subPages.load
-    local loadManager = managers.load
 
     local currentSubTab = "appearance"
     local origSelectTab = subTabs.selectTab
@@ -363,22 +357,19 @@ local function CreateResourcesTab(page, tabId)
         subTabs.tabButtons[info.id]:SetScript("OnClick", function() subTabs.selectTab(info.id) end)
     end
 
-    local ShowBarSettings
-
     local function BuildAppearance(rc, rightManager, classKey, barKey)
         local yOff = -6
-        local colorHeader = UI.CreateHeader(rc, L["Colors"])
+        local colorHeader = UI.CreateSectionDivider(rc, L["Colors"])
         colorHeader:SetPoint("TOPLEFT", 0, yOff)
         yOff = yOff - 25
 
         if barKey ~= "Stagger" then
             local colorPicker = CreateBarColorPicker(rc, L["Bar Color"], classKey, barKey, "color")
             colorPicker:SetPoint("TOPLEFT", 0, yOff)
-            yOff = yOff - 28
         end
 
-        local bgColorPicker = CreateBarColorPicker(rc, L["Background"], classKey, barKey, "bgColor")
-        bgColorPicker:SetPoint("TOPLEFT", 0, yOff)
+        local bgColorPicker = CreateBarColorPicker(rc, L["Background"], classKey, barKey, "bgColor", barKey ~= "Stagger")
+        bgColorPicker:SetPoint("TOPLEFT", barKey == "Stagger" and 0 or 280, yOff)
         yOff = yOff - 28
 
         if barKey == "Stagger" then
@@ -386,14 +377,14 @@ local function CreateResourcesTab(page, tabId)
             baseColorPicker:SetPoint("TOPLEFT", 0, yOff)
             yOff = yOff - 28
 
-            local ceilingSlider = UI.CreateModernSlider(rc, L["Bar Ceiling (% HP)"], 50, 500,
+            local ceilingSlider = UI.CreateInlineSlider(rc, L["Bar Ceiling (% HP)"], 50, 500,
                 CDM:GetBarSettingForClass(classKey, barKey, "ceilingPercent") or 100,
                 function(v)
                     CDM:SetBarSettingForClass(classKey, barKey, "ceilingPercent", UI.RoundToInt(v))
                     API:Refresh("RESOURCES")
                 end, SLIDER_LABEL_W, SLIDER_W)
             ceilingSlider:SetPoint("TOPLEFT", 0, yOff)
-            yOff = yOff - 60
+            yOff = yOff - 42
 
             for idx, tier in ipairs(CDM.CONST.STAGGER_TIERS) do
                 local tierLabel = rc:CreateFontString(nil, "ARTWORK", "CDM_Font14")
@@ -401,7 +392,7 @@ local function CreateResourcesTab(page, tabId)
                 tierLabel:SetText(string.format(L["Tier %d"], idx))
                 yOff = yOff - 22
 
-                local enabledCB = UI.CreateModernCheckbox(rc, L["Enabled"],
+                local enabledCB = UI.CreateBrightCheckbox(rc, L["Enabled"],
                     CDM:GetBarSettingForClass(classKey, barKey, tier.enabled) and true or false,
                     function(checked)
                         CDM:SetBarSettingForClass(classKey, barKey, tier.enabled, checked)
@@ -413,14 +404,14 @@ local function CreateResourcesTab(page, tabId)
                 tierColorPicker:SetPoint("TOPLEFT", 130, yOff)
                 yOff = yOff - 28
 
-                local thresholdSlider = UI.CreateModernSlider(rc, L["Threshold (% HP)"], 0, 500,
+                local thresholdSlider = UI.CreateInlineSlider(rc, L["Threshold (% HP)"], 0, 500,
                     CDM:GetBarSettingForClass(classKey, barKey, tier.threshold) or 0,
                     function(v)
                         CDM:SetBarSettingForClass(classKey, barKey, tier.threshold, UI.RoundToInt(v))
                         API:Refresh("RESOURCES")
                     end, SLIDER_LABEL_W, SLIDER_W)
                 thresholdSlider:SetPoint("TOPLEFT", 0, yOff)
-                yOff = yOff - 60
+                yOff = yOff - 42
             end
         else
             local secondaries = SECONDARY_COLOR_FIELDS[barKey]
@@ -428,42 +419,16 @@ local function CreateResourcesTab(page, tabId)
                 secondaries = secondaries[classKey]
             end
             if secondaries then
-                for _, field in ipairs(secondaries) do
-                    local sp = CreateBarColorPicker(rc, field.label, classKey, barKey, field.key)
-                    sp:SetPoint("TOPLEFT", 0, yOff)
-                    yOff = yOff - 28
+                for i, field in ipairs(secondaries) do
+                    local sp = CreateBarColorPicker(rc, field.label, classKey, barKey, field.key, i % 2 == 0)
+                    sp:SetPoint("TOPLEFT", (i - 1) % 2 * 280, yOff)
+                    if i % 2 == 0 or i == #secondaries then yOff = yOff - 28 end
                 end
             end
         end
         yOff = yOff - 10
 
-        local borderHeader = UI.CreateHeader(rc, L["Border"])
-        borderHeader:SetPoint("TOPLEFT", 0, yOff)
-        yOff = yOff - 25
-
-        local hideBorderCB = UI.CreateModernCheckbox(rc, L["Hide Border"],
-            CDM:GetBarSettingForClass(classKey, barKey, "hideBorder") == true,
-            function(checked)
-                CDM:SetBarSettingForClass(classKey, barKey, "hideBorder", checked)
-                API:Refresh("RESOURCES")
-            end)
-        hideBorderCB:SetPoint("TOPLEFT", 0, yOff)
-        yOff = yOff - 35
-
-        local thicknessSlider = UI.CreateModernSlider(rc, L["Border Thickness"], 1, 10,
-            CDM:GetBarSettingForClass(classKey, barKey, "borderThickness") or 1,
-            function(v)
-                CDM:SetBarSettingForClass(classKey, barKey, "borderThickness", UI.RoundToInt(v))
-                API:Refresh("RESOURCES")
-            end, SLIDER_LABEL_W, SLIDER_W)
-        thicknessSlider:SetPoint("TOPLEFT", 0, yOff)
-        yOff = yOff - 60
-
-        local borderColorPicker = CreateBarColorPicker(rc, L["Border Color"], classKey, barKey, "borderColor")
-        borderColorPicker:SetPoint("TOPLEFT", 0, yOff)
-        yOff = yOff - 40
-
-        local textureHeader = UI.CreateHeader(rc, L["Textures"])
+        local textureHeader = UI.CreateSectionDivider(rc, L["Textures"])
         textureHeader:SetPoint("TOPLEFT", 0, yOff)
         yOff = yOff - 25
 
@@ -479,7 +444,7 @@ local function CreateResourcesTab(page, tabId)
             function() return CDM:GetBarSettingForClass(classKey, barKey, "barTexture") end,
             function(name) CDM:SetBarSettingForClass(classKey, barKey, "barTexture", name); API:Refresh("RESOURCES") end,
             function(name) ddBarTexture:SetDefaultText(name) end, 5)
-        yOff = yOff - 50
+        yOff = yOff - 38
 
         local bgTextureLabel = rc:CreateFontString(nil, "ARTWORK", "CDM_Font14")
         bgTextureLabel:SetText(L["Background Texture:"])
@@ -493,11 +458,11 @@ local function CreateResourcesTab(page, tabId)
             function() return CDM:GetBarSettingForClass(classKey, barKey, "bgTexture") end,
             function(name) CDM:SetBarSettingForClass(classKey, barKey, "bgTexture", name); API:Refresh("RESOURCES") end,
             function(name) ddBgTexture:SetDefaultText(name) end, 5)
-        yOff = yOff - 60
+        yOff = yOff - 42
 
         local SMOOTH_ELIGIBLE = {Mana=1,Rage=1,Energy=1,Focus=1,RunicPower=1,LunarPower=1,Maelstrom=1,Insanity=1,Fury=1}
         if SMOOTH_ELIGIBLE[barKey] then
-            local smoothCB = UI.CreateModernCheckbox(rc, L["Smooth Fill"],
+            local smoothCB = UI.CreateBrightCheckbox(rc, L["Smooth Fill"],
                 CDM:GetBarSettingForClass(classKey, barKey, "smoothBars") ~= false,
                 function(checked)
                     CDM:SetBarSettingForClass(classKey, barKey, "smoothBars", checked)
@@ -508,7 +473,7 @@ local function CreateResourcesTab(page, tabId)
         end
 
         if barKey == "IgnorePain" then
-            local hideIconCB = UI.CreateModernCheckbox(rc, L["Hide Icon"],
+            local hideIconCB = UI.CreateBrightCheckbox(rc, L["Hide Icon"],
                 CDM:GetBarSettingForClass(classKey, barKey, "hideIcon") == true,
                 function(checked)
                     CDM:SetBarSettingForClass(classKey, barKey, "hideIcon", checked)
@@ -518,40 +483,79 @@ local function CreateResourcesTab(page, tabId)
             yOff = yOff - 35
         end
 
+        local borderHeader = UI.CreateSectionDivider(rc, L["Border"])
+        borderHeader:SetPoint("TOPLEFT", 0, yOff)
+        yOff = yOff - 25
+
+        local showBorderCB = UI.CreateBrightCheckbox(rc, L["Show Border"],
+            CDM:GetBarSettingForClass(classKey, barKey, "hideBorder") ~= true,
+            function(checked)
+                CDM:SetBarSettingForClass(classKey, barKey, "hideBorder", not checked)
+                API:Refresh("RESOURCES")
+                ShowBarSettings(classKey, barKey)
+            end)
+        showBorderCB:SetPoint("TOPLEFT", 0, yOff)
+        showBorderCB:SetWidth(240)
+        if CDM:GetBarSettingForClass(classKey, barKey, "hideBorder") ~= true then
+            local borderColorPicker = CreateBarColorPicker(rc, L["Border Color"], classKey, barKey, "borderColor", true)
+            borderColorPicker:SetPoint("TOPLEFT", 280, yOff - 2)
+            local thicknessSlider = UI.CreateInlineSlider(rc, L["Border Thickness"], 1, 10,
+                CDM:GetBarSettingForClass(classKey, barKey, "borderThickness") or 1,
+                function(v)
+                    CDM:SetBarSettingForClass(classKey, barKey, "borderThickness", UI.RoundToInt(v))
+                    API:Refresh("RESOURCES")
+                end, SLIDER_LABEL_W, SLIDER_W)
+            thicknessSlider:SetPoint("TOPLEFT", 0, yOff - 28)
+            yOff = yOff - 42
+        end
+        yOff = yOff - 38
+
         if barKey == "HolyPower" then
-            local paladinHeader = UI.CreateHeader(rc, L["Paladin"])
+            local paladinHeader = UI.CreateSectionDivider(rc, L["Holy Power Effects"])
             paladinHeader:SetPoint("TOPLEFT", 0, yOff)
             yOff = yOff - 25
 
-            local divinePurposeColorCB = UI.CreateModernCheckbox(rc, L["Change color on Divine Purpose"],
+            local divinePurposeColorCB = UI.CreateBrightCheckbox(rc, L["Change color on Divine Purpose"],
                 CDM:GetBarSettingForClass(classKey, barKey, "divinePurposeColorEnabled") == true,
                 function(checked)
                     CDM:SetBarSettingForClass(classKey, barKey, "divinePurposeColorEnabled", checked)
                     API:Refresh("RESOURCES")
+                    ShowBarSettings(classKey, barKey)
                 end)
             divinePurposeColorCB:SetPoint("TOPLEFT", 0, yOff)
             yOff = yOff - 35
 
-            local divinePurposeColorPicker = CreateBarColorPicker(rc, L["Divine Purpose Color"], classKey, barKey, "divinePurposeColor")
-            divinePurposeColorPicker:SetPoint("TOPLEFT", 0, yOff)
-            yOff = yOff - 28
+            if CDM:GetBarSettingForClass(classKey, barKey, "divinePurposeColorEnabled") == true then
+                local divinePurposeColorPicker = CreateBarColorPicker(rc, L["Divine Purpose Color"], classKey, barKey, "divinePurposeColor")
+                divinePurposeColorPicker:SetPoint("TOPLEFT", 0, yOff)
+                yOff = yOff - 28
+            end
         end
 
         if barKey == "Essence" then
-            local essenceHeader = UI.CreateHeader(rc, L["Evoker"])
+            local essenceHeader = UI.CreateSectionDivider(rc, L["Essence Effects"])
             essenceHeader:SetPoint("TOPLEFT", 0, yOff)
             yOff = yOff - 25
 
-            local dynColorsCB = UI.CreateModernCheckbox(rc, L["Capped / nearly capped colors"],
+            local dynColorsCB = UI.CreateBrightCheckbox(rc, L["Capped / nearly capped colors"],
                 CDM:GetBarSettingForClass(classKey, barKey, "dynamicColors") ~= false,
                 function(checked)
                     CDM:SetBarSettingForClass(classKey, barKey, "dynamicColors", checked)
                     API:Refresh("RESOURCES")
+                    ShowBarSettings(classKey, barKey)
                 end)
             dynColorsCB:SetPoint("TOPLEFT", 0, yOff)
             yOff = yOff - 35
 
-            local burstGlowCB = UI.CreateModernCheckbox(rc, L["Glow on Essence Burst"],
+            if CDM:GetBarSettingForClass(classKey, barKey, "dynamicColors") ~= false then
+                local near = CreateBarColorPicker(rc, L["Nearly Capped"], classKey, barKey, "nearlyCapColor")
+                near:SetPoint("TOPLEFT", 0, yOff)
+                local cap = CreateBarColorPicker(rc, L["Capped"], classKey, barKey, "capColor", true)
+                cap:SetPoint("TOPLEFT", 280, yOff)
+                yOff = yOff - 32
+            end
+
+            local burstGlowCB = UI.CreateBrightCheckbox(rc, L["Glow on Essence Burst"],
                 CDM:GetBarSettingForClass(classKey, barKey, "essenceBurstGlow") ~= false,
                 function(checked)
                     CDM:SetBarSettingForClass(classKey, barKey, "essenceBurstGlow", checked)
@@ -560,29 +564,32 @@ local function CreateResourcesTab(page, tabId)
             burstGlowCB:SetPoint("TOPLEFT", 0, yOff)
             yOff = yOff - 35
 
-            local burstColorCB = UI.CreateModernCheckbox(rc, L["Change color on Essence Burst"],
+            local burstColorCB = UI.CreateBrightCheckbox(rc, L["Change color on Essence Burst"],
                 CDM:GetBarSettingForClass(classKey, barKey, "essenceBurstColorEnabled") == true,
                 function(checked)
                     CDM:SetBarSettingForClass(classKey, barKey, "essenceBurstColorEnabled", checked)
                     API:Refresh("RESOURCES")
+                    ShowBarSettings(classKey, barKey)
                 end)
             burstColorCB:SetPoint("TOPLEFT", 0, yOff)
             yOff = yOff - 35
 
-            local burstColorPicker = CreateBarColorPicker(rc, L["Essence Burst Color"], classKey, barKey, "essenceBurstColor")
-            burstColorPicker:SetPoint("TOPLEFT", 0, yOff)
-            yOff = yOff - 28
+            if CDM:GetBarSettingForClass(classKey, barKey, "essenceBurstColorEnabled") == true then
+                local burstColorPicker = CreateBarColorPicker(rc, L["Essence Burst Color"], classKey, barKey, "essenceBurstColor")
+                burstColorPicker:SetPoint("TOPLEFT", 0, yOff)
+                yOff = yOff - 28
+            end
         end
 
         if USES_RECHARGE_TEXT[barKey] then
-            local chargeTickSlider = UI.CreateModernSlider(rc, L["Tick Width"], 1, 10,
+            local chargeTickSlider = UI.CreateInlineSlider(rc, L["Tick Width"], 1, 10,
                 CDM:GetBarSettingForClass(classKey, barKey, "chargeTickWidth") or 1,
                 function(v)
                     CDM:SetBarSettingForClass(classKey, barKey, "chargeTickWidth", UI.RoundToInt(v))
                     API:Refresh("RESOURCES")
                 end, SLIDER_LABEL_W, SLIDER_W)
             chargeTickSlider:SetPoint("TOPLEFT", 0, yOff)
-            yOff = yOff - 60
+            yOff = yOff - 42
 
         end
 
@@ -593,20 +600,20 @@ local function CreateResourcesTab(page, tabId)
 
     local function BuildLayout(rc, rightManager, classKey, barKey)
         local yOff = -6
-        local sizeHeader = UI.CreateHeader(rc, L["Size"])
+        local sizeHeader = UI.CreateSectionDivider(rc, L["Size"])
         sizeHeader:SetPoint("TOPLEFT", 0, yOff)
         yOff = yOff - 40
 
-        local heightSlider = UI.CreateModernSlider(rc, L["Height"], 4, 40,
+        local heightSlider = UI.CreateInlineSlider(rc, L["Height"], 4, 40,
             CDM:GetBarSettingForClass(classKey, barKey, "height") or 16,
             function(v)
                 CDM:SetBarSettingForClass(classKey, barKey, "height", UI.RoundToInt(v))
                 API:Refresh("RESOURCES", "LAYOUT")
             end, SLIDER_LABEL_W, SLIDER_W)
         heightSlider:SetPoint("TOPLEFT", 0, yOff)
-        yOff = yOff - 60
+        yOff = yOff - 42
 
-        local widthSlider = UI.CreateModernSlider(rc, L["Width (0 = Auto)"], 0, 600,
+        local widthSlider = UI.CreateInlineSlider(rc, L["Width (0 = Auto)"], 0, 600,
             CDM:GetBarSettingForClass(classKey, barKey, "width") or 0,
             function(v)
                 local value = UI.RoundToInt(v)
@@ -615,7 +622,7 @@ local function CreateResourcesTab(page, tabId)
                 API:Refresh("RESOURCES")
             end, SLIDER_LABEL_W, SLIDER_W)
         widthSlider:SetPoint("TOPLEFT", 0, yOff)
-        yOff = yOff - 60
+        yOff = yOff - 42
 
         heightSlider:HookScript("OnShow", function(self)
             self:UpdateUIValue(CDM:GetBarSettingForClass(classKey, barKey, "height") or 16)
@@ -626,17 +633,17 @@ local function CreateResourcesTab(page, tabId)
 
         if barKey == "ArcaneCharges" or barKey == "Essence" or barKey == "FireBlast"
             or barKey == "Flurry" or barKey == "Prescience" then
-            local spacingSlider = UI.CreateModernSlider(rc, L["Spacing (-1 = No Spacing)"], -1, 40,
+            local spacingSlider = UI.CreateInlineSlider(rc, L["Spacing (-1 = No Spacing)"], -1, 40,
                 CDM:GetBarSettingForClass(classKey, barKey, "pipSpacing") or -1,
                 function(v)
                     CDM:SetBarSettingForClass(classKey, barKey, "pipSpacing", UI.RoundToInt(v))
                     API:Refresh("RESOURCES")
                 end, SLIDER_LABEL_W, SLIDER_W)
             spacingSlider:SetPoint("TOPLEFT", 0, yOff)
-            yOff = yOff - 60
+            yOff = yOff - 42
         end
 
-        local posHeader = UI.CreateHeader(rc, L["Position"])
+        local posHeader = UI.CreateSectionDivider(rc, L["Position"])
         posHeader:SetPoint("TOPLEFT", 0, yOff)
         yOff = yOff - 25
 
@@ -659,28 +666,28 @@ local function CreateResourcesTab(page, tabId)
                 API:Refresh("RESOURCES", "LAYOUT")
                 ShowBarSettings(classKey, barKey)
             end)
-        yOff = yOff - 60
+        yOff = yOff - 42
 
         local isBarAnchor = currentAnchorTo ~= "screen" and currentAnchorTo ~= "playerFrame" and currentAnchorTo ~= "essential"
 
         if currentAnchorTo == "screen" then
-            local offsetXSlider = UI.CreateModernSlider(rc, L["X Offset"], -600, 600,
+            local offsetXSlider = UI.CreateInlineSlider(rc, L["X Offset"], -600, 600,
                 CDM:GetBarSettingForClass(classKey, barKey, "offsetX") or 0,
                 function(v)
                     CDM:SetBarSettingForClass(classKey, barKey, "offsetX", UI.RoundToInt(v))
                     API:Refresh("RESOURCES")
                 end, SLIDER_LABEL_W, SLIDER_W)
             offsetXSlider:SetPoint("TOPLEFT", 0, yOff)
-            yOff = yOff - 60
+            yOff = yOff - 42
 
-            local offsetYSlider = UI.CreateModernSlider(rc, L["Y Offset"], -600, 600,
+            local offsetYSlider = UI.CreateInlineSlider(rc, L["Y Offset"], -600, 600,
                 CDM:GetBarSettingForClass(classKey, barKey, "offsetY") or -200,
                 function(v)
                     CDM:SetBarSettingForClass(classKey, barKey, "offsetY", UI.RoundToInt(v))
                     API:Refresh("RESOURCES")
                 end, SLIDER_LABEL_W, SLIDER_W)
             offsetYSlider:SetPoint("TOPLEFT", 0, yOff)
-            yOff = yOff - 60
+            yOff = yOff - 42
 
             if ns.RegisterAnchorPositionUpdater then
                 ns.RegisterAnchorPositionUpdater("resource_" .. barKey, function(x, y)
@@ -691,14 +698,14 @@ local function CreateResourcesTab(page, tabId)
             end
 
         elseif isBarAnchor then
-            local spacingSlider = UI.CreateModernSlider(rc, L["Bar Spacing"], -50, 50,
+            local spacingSlider = UI.CreateInlineSlider(rc, L["Bar Spacing"], -50, 50,
                 CDM:GetBarSettingForClass(classKey, barKey, "barSpacing") or 1,
                 function(v)
                     CDM:SetBarSettingForClass(classKey, barKey, "barSpacing", UI.RoundToInt(v))
                     API:Refresh("RESOURCES")
                 end, SLIDER_LABEL_W, SLIDER_W)
             spacingSlider:SetPoint("TOPLEFT", 0, yOff)
-            yOff = yOff - 60
+            yOff = yOff - 42
 
             local stackDirLabel = rc:CreateFontString(nil, "ARTWORK", "CDM_Font14")
             stackDirLabel:SetText(L["Stack Direction:"])
@@ -738,7 +745,7 @@ local function CreateResourcesTab(page, tabId)
                     API:Refresh("RESOURCES")
                     ShowBarSettings(classKey, barKey)
                 end)
-            yOff = yOff - 60
+            yOff = yOff - 42
 
         else
             local anchorPts = {
@@ -764,7 +771,7 @@ local function CreateResourcesTab(page, tabId)
                     ddAP:SetDefaultText(value)
                     API:Refresh("RESOURCES")
                 end)
-            yOff = yOff - 60
+            yOff = yOff - 42
 
             local rpLabel = rc:CreateFontString(nil, "ARTWORK", "CDM_Font14")
             rpLabel:SetText(L["Target Point:"])
@@ -781,25 +788,25 @@ local function CreateResourcesTab(page, tabId)
                     ddTP:SetDefaultText(value)
                     API:Refresh("RESOURCES")
                 end)
-            yOff = yOff - 60
+            yOff = yOff - 42
 
-            local offsetXSlider = UI.CreateModernSlider(rc, L["X Offset"], -600, 600,
+            local offsetXSlider = UI.CreateInlineSlider(rc, L["X Offset"], -600, 600,
                 CDM:GetBarSettingForClass(classKey, barKey, "offsetX") or 0,
                 function(v)
                     CDM:SetBarSettingForClass(classKey, barKey, "offsetX", UI.RoundToInt(v))
                     API:Refresh("RESOURCES")
                 end, SLIDER_LABEL_W, SLIDER_W)
             offsetXSlider:SetPoint("TOPLEFT", 0, yOff)
-            yOff = yOff - 60
+            yOff = yOff - 42
 
-            local offsetYSlider = UI.CreateModernSlider(rc, L["Y Offset"], -600, 600,
+            local offsetYSlider = UI.CreateInlineSlider(rc, L["Y Offset"], -600, 600,
                 CDM:GetBarSettingForClass(classKey, barKey, "offsetY") or 0,
                 function(v)
                     CDM:SetBarSettingForClass(classKey, barKey, "offsetY", UI.RoundToInt(v))
                     API:Refresh("RESOURCES")
                 end, SLIDER_LABEL_W, SLIDER_W)
             offsetYSlider:SetPoint("TOPLEFT", 0, yOff)
-            yOff = yOff - 60
+            yOff = yOff - 42
 
             if ns.RegisterAnchorPositionUpdater then
                 ns.RegisterAnchorPositionUpdater("resource_" .. barKey, function(x, y)
@@ -810,6 +817,9 @@ local function CreateResourcesTab(page, tabId)
             end
         end
 
+        if barKey ~= "Mana" then
+            yOff = ns.ResourceLoadUI.BuildVisibility(rc, rightManager, classKey, barKey, yOff, ShowBarSettings)
+        end
         rc:SetHeight(math.abs(yOff) + 20)
     end
 
@@ -818,11 +828,11 @@ local function CreateResourcesTab(page, tabId)
         -- Charge bars draw a recharge countdown on the recharging pip instead of
         -- a value tag, so they get their own text settings block.
         if USES_RECHARGE_TEXT[barKey] then
-            local rechargeHeader = UI.CreateHeader(rc, L["Cooldown Text"])
+            local rechargeHeader = UI.CreateSectionDivider(rc, L["Cooldown Text"])
             rechargeHeader:SetPoint("TOPLEFT", 0, yOff)
             yOff = yOff - 30
 
-            local rechargeCB = UI.CreateModernCheckbox(rc, L["Enable Cooldown Text"],
+            local rechargeCB = UI.CreateBrightCheckbox(rc, L["Enable Cooldown Text"],
                 CDM:GetBarSettingForClass(classKey, barKey, "rechargeTextEnabled") ~= false,
                 function(checked)
                     CDM:SetBarSettingForClass(classKey, barKey, "rechargeTextEnabled", checked)
@@ -837,28 +847,28 @@ local function CreateResourcesTab(page, tabId)
                 return
             end
 
-            local rechargeFontSlider = UI.CreateModernSlider(rc, L["Font Size"], 6, 32,
+            local rechargeFontSlider = UI.CreateInlineSlider(rc, L["Font Size"], 6, 32,
                 CDM:GetBarSettingForClass(classKey, barKey, "rechargeTextFontSize") or 10,
                 function(v)
                     CDM:SetBarSettingForClass(classKey, barKey, "rechargeTextFontSize", UI.RoundToInt(v))
                     API:Refresh("RESOURCES")
                 end, SLIDER_LABEL_W, SLIDER_W)
             rechargeFontSlider:SetPoint("TOPLEFT", 0, yOff)
-            yOff = yOff - 60
+            yOff = yOff - 42
 
             local rechargeColorPicker = CreateBarColorPicker(rc, L["Text Color"], classKey, barKey, "rechargeTextColor")
             rechargeColorPicker:SetPoint("TOPLEFT", 0, yOff)
-            yOff = yOff - 50
+            yOff = yOff - 38
 
             rc:SetHeight(math.abs(yOff) + 20)
             return
         end
 
-        local tagHeader = UI.CreateHeader(rc, L["Tag (Value Text)"])
+        local tagHeader = UI.CreateSectionDivider(rc, L["Tag (Value Text)"])
         tagHeader:SetPoint("TOPLEFT", 0, yOff)
         yOff = yOff - 30
 
-        local tagEnabledCB = UI.CreateModernCheckbox(rc, L["Enable Tag"],
+        local tagEnabledCB = UI.CreateBrightCheckbox(rc, L["Enable Tag"],
             CDM:GetBarSettingForClass(classKey, barKey, "tagEnabled") ~= false,
             function(checked)
                 CDM:SetBarSettingForClass(classKey, barKey, "tagEnabled", checked)
@@ -873,7 +883,7 @@ local function CreateResourcesTab(page, tabId)
         end
 
         if barKey == "TipOfTheSpear" then
-            local tosTimeCB = UI.CreateModernCheckbox(rc, L["Show aura time"],
+            local tosTimeCB = UI.CreateBrightCheckbox(rc, L["Show aura time"],
                 CDM:GetBarSettingForClass(classKey, barKey, "tagShowAuraTime") == true,
                 function(checked)
                     CDM:SetBarSettingForClass(classKey, barKey, "tagShowAuraTime", checked)
@@ -884,14 +894,14 @@ local function CreateResourcesTab(page, tabId)
 
         yOff = yOff - 35
 
-        local tagFontSlider = UI.CreateModernSlider(rc, L["Font Size"], 8, 32,
+        local tagFontSlider = UI.CreateInlineSlider(rc, L["Font Size"], 8, 32,
             CDM:GetBarSettingForClass(classKey, barKey, "tagFontSize") or 15,
             function(v)
                 CDM:SetBarSettingForClass(classKey, barKey, "tagFontSize", UI.RoundToInt(v))
                 API:Refresh("RESOURCES")
             end, SLIDER_LABEL_W, SLIDER_W)
         tagFontSlider:SetPoint("TOPLEFT", 0, yOff)
-        yOff = yOff - 60
+        yOff = yOff - 42
 
         local tagAnchorOptions = {
             { value = "LEFT", label = L["Left"] },
@@ -913,22 +923,22 @@ local function CreateResourcesTab(page, tabId)
                 ddTagAnchor:SetDefaultText(value)
                 API:Refresh("RESOURCES")
             end)
-        yOff = yOff - 60
+        yOff = yOff - 42
 
         local tagColorPicker = CreateBarColorPicker(rc, L["Tag Color"], classKey, barKey, "tagColor")
         tagColorPicker:SetPoint("TOPLEFT", 0, yOff)
         yOff = yOff - 28
 
-        local tagXSlider = UI.CreateModernSlider(rc, L["Tag X Offset"], -200, 200,
+        local tagXSlider = UI.CreateInlineSlider(rc, L["Tag X Offset"], -200, 200,
             CDM:GetBarSettingForClass(classKey, barKey, "tagOffsetX") or 0,
             function(v)
                 CDM:SetBarSettingForClass(classKey, barKey, "tagOffsetX", UI.RoundToInt(v))
                 API:Refresh("RESOURCES")
             end, SLIDER_LABEL_W, SLIDER_W)
         tagXSlider:SetPoint("TOPLEFT", 0, yOff)
-        yOff = yOff - 60
+        yOff = yOff - 42
 
-        local tagYSlider = UI.CreateModernSlider(rc, L["Tag Y Offset"], -50, 50,
+        local tagYSlider = UI.CreateInlineSlider(rc, L["Tag Y Offset"], -50, 50,
             CDM:GetBarSettingForClass(classKey, barKey, "tagOffsetY") or 0,
             function(v)
                 CDM:SetBarSettingForClass(classKey, barKey, "tagOffsetY", UI.RoundToInt(v))
@@ -938,7 +948,7 @@ local function CreateResourcesTab(page, tabId)
         yOff = yOff - 40
 
         if barKey == "Mana" then
-            local pctCB = UI.CreateModernCheckbox(rc, L["Display as %"],
+            local pctCB = UI.CreateBrightCheckbox(rc, L["Display as %"],
                 CDM:GetBarSettingForClass(classKey, barKey, "displayAsPercent") == true,
                 function(checked)
                     CDM:SetBarSettingForClass(classKey, barKey, "displayAsPercent", checked)
@@ -951,15 +961,36 @@ local function CreateResourcesTab(page, tabId)
         rc:SetHeight(math.abs(yOff) + 20)
     end
 
-    ShowBarSettings = function(classKey, barKey)
+    local function BuildManaLoad(rc, manager, classKey, barKey)
+        local yOff = -6
+        if ns.ResourceLoadUI.GetLoadMode(classKey, barKey) == "never" then
+            local hint = rc:CreateFontString(nil, "ARTWORK", "CDM_Font14")
+            hint:SetPoint("TOPLEFT", 0, -6)
+            hint:SetText(L["Enable Mana above to configure its visibility."])
+            UI.SetTextSubtle(hint)
+            yOff = -36
+        else
+            yOff = ns.ResourceLoadUI.BuildVisibility(rc, manager, classKey, barKey, yOff, ShowBarSettings)
+        end
+        rc:SetHeight(math.abs(yOff) + 20)
+    end
+
+    local scrollFrames = {}
+    ShowBarSettings = function(classKey, barKey, resetScroll)
+        barEnabled:SetChecked(ns.ResourceLoadUI.GetLoadMode(classKey, barKey) ~= "never")
         resourceDropdown:OverrideText(BAR_DISPLAY_NAMES[barKey] or barKey)
         local builders = { appearance = BuildAppearance, layout = BuildLayout, text = BuildText }
+        if barKey == "Mana" then builders.load = BuildManaLoad end
         for _, info in ipairs(tabInfo) do
             local build = builders[info.id]
             if build then
                 local manager = managers[info.id]
-                local _, rc = manager.CreateScrollContent(400)
+                local previous = scrollFrames[info.id]
+                local offset = not resetScroll and previous and previous:GetVerticalScroll()
+                local sf, rc = manager.CreateScrollContent(400)
+                scrollFrames[info.id] = sf
                 build(rc, manager, classKey, barKey)
+                UI.RestoreScrollOffset(sf, offset)
             end
         end
     end
@@ -967,14 +998,14 @@ local function CreateResourcesTab(page, tabId)
     local function SelectBar(classKey, barKey)
         selectedClassKey = classKey
         selectedBarKey = barKey
-        ShowBarSettings(classKey, barKey)
+        subTabs.tabButtons.load:SetShown(barKey == "Mana")
+        if barKey ~= "Mana" and currentSubTab == "load" then
+            subTabs.selectTab("appearance")
+        end
+        ShowBarSettings(classKey, barKey, true)
         local condUI = ns.ResourceConditionsUI
         if condUI and condUI.ShowBarConditions then
             condUI.ShowBarConditions(condPage, condManager, classKey, barKey)
-        end
-        local loadUI = ns.ResourceLoadUI
-        if loadUI and loadUI.ShowBarLoad then
-            loadUI.ShowBarLoad(loadPage, loadManager, classKey, barKey)
         end
         local condBtn = subTabs.tabButtons and subTabs.tabButtons["conditions"]
         if condBtn then
@@ -986,19 +1017,7 @@ local function CreateResourcesTab(page, tabId)
                 condBtn:Show()
             end
         end
-        local previous
-        for _, info in ipairs(tabInfo) do
-            local button = subTabs.tabButtons[info.id]
-            button:ClearAllPoints()
-            if button:IsShown() then
-                if previous then
-                    button:SetPoint("BOTTOMLEFT", previous, "BOTTOMRIGHT", 4, 0)
-                else
-                    button:SetPoint("BOTTOMLEFT", subTabs.barFrame, "BOTTOMLEFT")
-                end
-                previous = button
-            end
-        end
+        subTabs.layoutSegments()
     end
 
     local faint = UI.TextColors.faint
@@ -1020,7 +1039,6 @@ local function CreateResourcesTab(page, tabId)
         for _, classKey in ipairs({ "General", playerClass }) do
             local bars = classBars[classKey]
             if bars and #bars > 0 then
-                rootDescription:CreateTitle(classKey == "General" and L["Shared"] or CLASS_DISPLAY_NAMES[classKey])
                 for _, barKey in ipairs(bars) do
                     local label = BAR_DISPLAY_NAMES[barKey] or barKey
                     if not IsBarLoaded(barKey) then
@@ -1059,6 +1077,7 @@ local function CreateResourcesTab(page, tabId)
 
     ns.SelectResourceBar = SelectBar
     function page.OpenSearchSection(id, resource, header)
+        if header == "Visibility" and selectedBarKey == "Mana" then id = "load" end
         if id == "conditions" and not subTabs.tabButtons[id]:IsShown()
             or header == "Tag (Value Text)" and not resource and USES_RECHARGE_TEXT[selectedBarKey]
             or header == "Ticks" and not CDM.CONST.BAR_KEYS_SUPPORTING_TICKS[selectedBarKey] then

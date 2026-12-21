@@ -77,11 +77,12 @@ local function Catalog(add, spec)
         cast("Empowered Stages", "Wind Up Color", "Stage 1 Color", "Stage 2 Color", "Stage 3 Color", "Hold At Max Color")
     end
 
-    local manage = Section("profiles", "manage", "Manage")
-    manage(nil, "Current Profile", "New Profile", "Copy From", "Rename", "Reset Profile", "Delete Profile...",
+    local manage = Section("profiles")
+    manage(nil, "Current Profile", "New Profile", "Copy From",
         "Default Profile for New Characters", "Auto-switch profile per specialization")
-    local transfer = Section("profiles", "importexport", "Import/Export")
-    transfer(nil, "Import Profile", "Import all Ayije profiles", "Export Profile", "Export all profiles")
+    manage("Current Profile", "Rename", "Reset Profile", "Delete Profile")
+    manage("Import", "Import", "Import Ayije")
+    manage("Export", "Export", "Export all Profiles")
 
     local group = Section("bars", "group", "Group")
     group(nil, "Grow Direction", "Spacing", "Add Group")
@@ -100,10 +101,10 @@ local function Catalog(add, spec)
     stack("Tick Marks", "At stacks:", "Tick Width", "Tick Color")
 
     local resources = Section("resources")
-    resources(nil, "Enable Resources", "Resource")
+    resources(nil, "Enabled", "Enable Resources", "Resource")
     local appearance = Section("resources", "appearance", "Appearance")
     appearance("Colors", "Bar Color", "Background")
-    appearance("Border", "Hide Border", "Border Thickness", "Border Color")
+    appearance("Border", "Show Border", "Border Thickness", "Border Color")
     appearance("Textures", "Bar Texture:", "Background Texture:", "Smooth Fill")
     appearance("Ticks", "Show Tick", "Tick Color", "Thickness", "Tick Placement")
     local position = Section("resources", "layout", "Layout")
@@ -114,8 +115,9 @@ local function Catalog(add, spec)
     text("Tag (Value Text)", "Enable Tag", "Font Size", "Tag Anchor:", "Tag Color", "Tag X Offset", "Tag Y Offset")
     local conditions = Section("resources", "conditions", "Conditions")
     conditions(nil, "+ Add Rule", "Target:", "+ Add Check", "Alpha", "Bar Color", "Background", "Tag Color")
-    local load = Section("resources", "load", "Load")
-    load(nil, "Load Mode", "Combat", "Hide when mounted", "Hide in Cat or Bear Form", "Specialization")
+    position("Visibility", "Use visibility filters", "Combat", "Hide when mounted", "Specialization")
+    local manaLoad = Section("resources", "load", "Load", "Mana")
+    manaLoad("Visibility", "Use visibility filters", "Combat", "Hide when mounted", "Hide in Cat or Bear Form", "Specialization")
 
     local recharge
     for _, class in ipairs({ "General", playerClass }) do
@@ -130,9 +132,9 @@ local function Catalog(add, spec)
             if key == "Stagger" then
                 specific("Colors", "Base Color", "Bar Ceiling (% HP)", "Threshold (% HP)")
             elseif key == "HolyPower" then
-                specific("Paladin", "Change color on Divine Purpose", "Divine Purpose Color")
+                specific("Holy Power Effects", "Change color on Divine Purpose", "Divine Purpose Color")
             elseif key == "Essence" then
-                specific("Evoker", "Capped / nearly capped colors", "Glow on Essence Burst",
+                specific("Essence Effects", "Nearly Capped", "Capped", "Capped / nearly capped colors", "Glow on Essence Burst",
                     "Change color on Essence Burst", "Essence Burst Color")
             elseif key == "IgnorePain" then
                 specific("Textures", "Hide Icon")
@@ -258,6 +260,10 @@ end
 -- Resolve labels only on selection. A repeated label (e.g. Font Size)
 -- belongs to the nearest preceding section in the same column.
 local function FindTarget(root, entry)
+    if entry.page == "resources" and not entry.tab and root.controls then
+        if entry.label == L["Enable Resources"] then return root.controls.resourcesEnabled end
+        if entry.label == L["Resource"] then return root.controls.resourceDropdown end
+    end
     local targets, heading, fallback = {}
     local header = entry.header and L[entry.header]
     local alternative = entry.title and L[entry.title]
@@ -338,9 +344,7 @@ function Search.Open(entry)
     end
     if entry.wholePage then return end
     local root = page
-    if entry.page == "profiles" then
-        ns.SelectProfilesSubTab(entry.tab)
-    elseif entry.page == "layout" and entry.tab then
+    if entry.page == "layout" and entry.tab then
         if entry.tab == "buffs" then ns.SelectBuffViewer() else ns.SelectCooldownBar(entry.tab) end
     elseif page.OpenSearchSection and (entry.tab or entry.header) then
         root = page.OpenSearchSection(entry.tab, entry.kind, entry.header) or page
@@ -563,8 +567,6 @@ function Search.Bind(box)
         if first.page == "bars" or first.page == "resources" and first.tab then return end
         if first.page == "layout" and first.tab then
             if first.tab == "buffs" then ns.SelectBuffViewer() else ns.SelectCooldownBar(first.tab) end
-        elseif first.page == "profiles" and first.tab then
-            ns.SelectProfilesSubTab(first.tab)
         end
         local current = token
         C_Timer.After(0, function()

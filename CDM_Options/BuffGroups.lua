@@ -1232,17 +1232,16 @@ local function CreateBuffGroupsPanel(page, editor)
                 local conditionLabel = rc:CreateFontString(nil, "OVERLAY", "CDM_Font14")
                 conditionLabel:SetPoint("TOPLEFT", 0, yOff)
                 conditionLabel:SetText(L["Condition:"])
+                -- Show saved comparisons until the user picks a replacement.
+                local labels = { lt = L["<"], gte = L[">="], lte = L["<="], eq = L["=="], gt = L[">"] }
                 local operators = {
-                    { value = "lt", label = L["<"] }, { value = "lte", label = L["<="] },
-                    { value = "eq", label = L["=="] }, { value = "gte", label = L[">="] },
-                    { value = "gt", label = L[">"] },
+                    { value = "lt", label = labels.lt },
+                    { value = "gte", label = labels.gte },
                 }
                 local operatorDropdown = RegisterRightPanelDropdown(UI.CreateDropdown(rc))
-                operatorDropdown:SetWidth(75)
+                operatorDropdown:SetSize(75, 22)
                 operatorDropdown:SetPoint("LEFT", conditionLabel, "RIGHT", 8, 0)
-                for _, option in ipairs(operators) do
-                    if option.value == stackOperator then operatorDropdown:SetDefaultText(option.label) end
-                end
+                operatorDropdown:SetDefaultText(labels[stackOperator] or labels.gte)
                 UI.SetupValueDropdown(operatorDropdown, operators, function() return stackOperator end, function(value, label)
                     stackOperator = value
                     operatorDropdown:SetDefaultText(label)

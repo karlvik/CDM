@@ -363,16 +363,23 @@ local function CreateConfigFrame()
     local cornerLogo = Sidebar:CreateTexture(nil, "BACKGROUND", nil, 4)
     cornerLogo:SetTexture("Interface\\AddOns\\CDM\\Media\\Textures\\SidebarLogo.png")
     cornerLogo:SetPoint("BOTTOMLEFT", sidebarFill, "BOTTOMLEFT", 1, 1)
-    cornerLogo:SetSize(174, 116)
+    cornerLogo:SetPoint("BOTTOMRIGHT", sidebarFill, "BOTTOMRIGHT", -1, 1)
+    cornerLogo:SetTexCoord(0.18, 0.90, 0.25, 0.75)
+    cornerLogo:SetHeight(105)
     cornerLogo:SetDesaturated(true)
-    cornerLogo:SetAlpha(0.25)
+    cornerLogo:SetAlpha(0.07)
 
-    local function CreateDots(parent, name, opacity)
+    local function CreateDots(parent, name, opacity, fadeUp)
         local dots = parent:CreateTexture(nil, "BACKGROUND", nil, 3)
         dots:SetTexture("Interface\\AddOns\\" .. ADDON_NAME .. "\\Media\\Textures\\" .. name .. ".png", "REPEAT", "CLAMP")
         dots:SetSnapToPixelGrid(false)
         dots:SetTexelSnappingBias(0)
-        dots:SetVertexColor(0.50, 0.50, 0.54, opacity)
+        if fadeUp then
+            dots:SetGradient("VERTICAL", CreateColor(0.50, 0.50, 0.54, opacity),
+                CreateColor(0.50, 0.50, 0.54, 0))
+        else
+            dots:SetVertexColor(0.50, 0.50, 0.54, opacity)
+        end
         return dots
     end
 
@@ -382,15 +389,14 @@ local function CreateConfigFrame()
     titleLogo:SetPoint("LEFT", titleContainer, "LEFT", 4, 0)
 
     -- Depth containing 90% of the PNG's alpha, measured from the dense edge.
-    local topScale = 288 / 754
-    local bottomScale = 108 / 754
+    local sidebarDotScale = 288 / 754
 
     local iconDots = CreateDots(titleContainer, "HeaderDots", 0.14)
     iconDots:SetPoint("TOPRIGHT", -1, -1)
     iconDots:SetPoint("BOTTOMRIGHT", -1, 0)
 
     local function LayoutHeaderDots()
-        local pixel = CDM.Pixel.GetSize() * UIParent:GetEffectiveScale() / titleContainer:GetEffectiveScale()
+        local pixel = CDM.Pixel.GetSize(titleContainer)
         local width = math.min(1024, (titleContainer:GetWidth() - 2) / pixel)
         local height = (titleContainer:GetHeight() - 1) / pixel
         if width <= 0 or height <= 0 then return end
@@ -405,7 +411,7 @@ local function CreateConfigFrame()
     sidebarDots:SetPoint("TOPLEFT", sidebarFill, "TOPLEFT", 1, -1)
     sidebarDots:SetPoint("TOPRIGHT", sidebarFill, "TOPRIGHT", -1, -1)
 
-    local bottomDots = CreateDots(Sidebar, "SidebarDots", 0.10)
+    local bottomDots = CreateDots(Sidebar, "SidebarDots", 0.08, true)
     bottomDots:SetPoint("BOTTOMLEFT", sidebarFill, "BOTTOMLEFT", 1, 1)
     bottomDots:SetPoint("BOTTOMRIGHT", sidebarFill, "BOTTOMRIGHT", -1, 1)
 
@@ -419,9 +425,9 @@ local function CreateConfigFrame()
     end
 
     local function LayoutSidebarDots()
-        local pixel = CDM.Pixel.GetSize() * UIParent:GetEffectiveScale() / Sidebar:GetEffectiveScale()
-        LayoutSidebarFade(sidebarDots, pixel * topScale, false)
-        LayoutSidebarFade(bottomDots, pixel * bottomScale, true)
+        local pixel = CDM.Pixel.GetSize(Sidebar)
+        LayoutSidebarFade(sidebarDots, pixel * sidebarDotScale, false)
+        LayoutSidebarFade(bottomDots, pixel * sidebarDotScale, true)
     end
     Sidebar:HookScript("OnSizeChanged", LayoutSidebarDots)
     Sidebar:HookScript("OnShow", LayoutSidebarDots)
@@ -455,32 +461,7 @@ local function CreateConfigFrame()
         btn.Background = btn:CreateTexture(nil, "BACKGROUND")
         btn.Background:SetAllPoints()
 
-        btn.Selection = btn:CreateTexture(nil, "ARTWORK")
-        btn.Selection:SetPoint("TOPLEFT", btn, "TOPLEFT", btn:GetWidth() * 0.40, 0)
-        btn.Selection:SetPoint("BOTTOMRIGHT", btn, "BOTTOMRIGHT")
-        btn.Selection:SetTexture("Interface\\AddOns\\CDM\\Media\\Textures\\SidebarSelectionGradient.tga")
-        btn.Selection:SetTexCoord(0, 1, 1, 1, 0, 0, 1, 0)
-        btn.Selection:SetVertexColor(CDM_C.GOLD.r, CDM_C.GOLD.g, CDM_C.GOLD.b, 0.15)
-
-        local outline = CreateFrame("Frame", nil, btn)
-        outline:SetPoint("TOPLEFT", 1, 0)
-        outline:SetPoint("BOTTOMRIGHT", -1, 0)
-        btn.SelectionOutline = outline
-        local gold = CDM_C.GOLD
-        local right = outline:CreateTexture(nil, "ARTWORK")
-        right:SetPoint("TOPRIGHT")
-        right:SetPoint("BOTTOMRIGHT")
-        right:SetWidth(1)
-        right:SetColorTexture(gold.r, gold.g, gold.b, 0.85)
-        for _, edge in ipairs({ "TOP", "BOTTOM" }) do
-            local line = outline:CreateTexture(nil, "ARTWORK")
-            line:SetPoint(edge .. "LEFT")
-            line:SetPoint(edge .. "RIGHT", -1, 0)
-            line:SetHeight(1)
-            line:SetColorTexture(1, 1, 1, 1)
-            line:SetGradient("HORIZONTAL", CreateColor(gold.r, gold.g, gold.b, 0),
-                CreateColor(gold.r, gold.g, gold.b, 0.85))
-        end
+        UI.CreateNavSelection(btn)
 
         btn.Text = btn:CreateFontString(nil, "OVERLAY", "CDM_Font14")
         btn.Text:SetPoint("LEFT", btn, "LEFT", indent + 14, 0)
@@ -550,7 +531,6 @@ function API:ShowConfig(targetTab)
     -- RebuildConfigFrame does; that is only for discarding stale state.
     if targetTab == "importexport" then
         SelectCategory("profiles")
-        if ns.SelectProfilesSubTab then ns.SelectProfilesSubTab("importexport") end
     elseif targetTab and ns.ConfigTabs and ns.ConfigTabs[targetTab] then
         SelectCategory(targetTab)
     end
@@ -591,7 +571,6 @@ function API:RebuildConfigFrame(targetTab)
         ns.ConfigFrame = nil
         ns.ConfigContent = nil
         ns.ConfigSidebar = nil
-        ns.SelectProfilesSubTab = nil
     end
     CreateConfigFrame()
     if savedPoint then
@@ -606,8 +585,5 @@ function API:RebuildConfigFrame(targetTab)
     end
     if ns.ConfigTabs and ns.ConfigTabs[tabToSelect] then
         SelectCategory(tabToSelect)
-        if targetTab == "importexport" and ns.SelectProfilesSubTab then
-            ns.SelectProfilesSubTab("importexport")
-        end
     end
 end

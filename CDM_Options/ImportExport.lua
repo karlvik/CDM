@@ -844,48 +844,19 @@ StaticPopupDialogs["CDM_CONFIRM_IMPORT_ALL_AYIJE_PROFILES"] = {
     preferredIndex = 3,
 }
 
-local function CreateImportExportTab(page)
-    local importHeader = UI.CreateHeader(page, L["Import Profile"])
-    importHeader:SetPoint("TOPLEFT", 35, -15)
-
-    local importDesc = page:CreateFontString(nil, "ARTWORK", "CDM_Font14")
-    importDesc:SetPoint("TOPLEFT", importHeader, "BOTTOMLEFT", 0, -15)
-    importDesc:SetText(L["Paste an export string to import a profile."])
-    UI.SetTextMuted(importDesc)
-
-    local supportedLabel = page:CreateFontString(nil, "ARTWORK", "CDM_Font12")
-    supportedLabel:SetPoint("TOPLEFT", importDesc, "BOTTOMLEFT", 0, -4)
-    supportedLabel:SetText(L["Supports CDM and AyijeCDM export strings."])
-    UI.SetTextMuted(supportedLabel)
-
+function ns.CreateProfileTransfers(page, dropdown)
     local importBtn = UI.CreateTextButton(page)
     importBtn:SetSize(120, 26)
-    importBtn:SetPoint("TOPLEFT", supportedLabel, "BOTTOMLEFT", 0, -16)
+    importBtn:SetPoint("LEFT", dropdown, "RIGHT", 12, 0)
     importBtn:SetText(L["Import"])
 
-    local ayijeBtn = UI.CreateTextButton(page)
-    ayijeBtn:SetSize(190, 26)
-    ayijeBtn:SetPoint("TOPLEFT", importBtn, "BOTTOMLEFT", 0, -14)
-    ayijeBtn:SetText(L["Import all Ayije profiles"])
-
-    local ayijeHint = page:CreateFontString(nil, "ARTWORK", "CDM_Font12")
-    ayijeHint:SetPoint("LEFT", ayijeBtn, "RIGHT", 10, 0)
-    ayijeHint:SetWidth(280)
-    ayijeHint:SetJustifyH("LEFT")
-    ayijeHint:SetWordWrap(true)
-    ayijeHint:SetText(L["Requires AyijeCDM to be enabled and reloaded."])
-    UI.SetTextMuted(ayijeHint)
-
-    local collectionHint = page:CreateFontString(nil, "ARTWORK", "CDM_Font12")
-    collectionHint:SetPoint("TOPLEFT", ayijeBtn, "BOTTOMLEFT", 0, -9)
-    collectionHint:SetWidth(520)
-    collectionHint:SetJustifyH("LEFT")
-    collectionHint:SetWordWrap(true)
-    collectionHint:SetText(L["All-profile transfers include character/spec assignments. Existing profiles are kept; imported names receive a suffix if needed."])
-    UI.SetTextMuted(collectionHint)
+    local openExport = UI.CreateTextButton(page)
+    openExport:SetSize(120, 26)
+    openExport:SetPoint("LEFT", importBtn, "RIGHT", 8, 0)
+    openExport:SetText(L["Export"])
 
     local importStatus = page:CreateFontString(nil, "ARTWORK", "CDM_Font14")
-    importStatus:SetPoint("TOPLEFT", collectionHint, "BOTTOMLEFT", 0, -8)
+    importStatus:SetPoint("TOPLEFT", dropdown, "BOTTOMLEFT", 0, -4)
     importStatus:SetWidth(520)
     importStatus:SetJustifyH("LEFT")
     importStatus:SetWordWrap(true)
@@ -913,17 +884,19 @@ local function CreateImportExportTab(page)
         if not importPopup then
             local popup = UI.CreateModalOverlay()
             local window = popup.window
-            window:SetSize(500, 240)
-
-            local title = UI.CreateHeader(window, L["Import Profile"])
-            title:ClearAllPoints()
-            title:SetPoint("TOPLEFT", 18, -42)
+            window:SetSize(500, 290)
 
             local boxFrame, editBox = UI.CreateScrollableEditBox(window, 464, 100, 420)
-            boxFrame:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -14)
+            boxFrame:SetPoint("TOPLEFT", 18, -36)
+
+            local supported = window:CreateFontString(nil, "ARTWORK", "CDM_Font14")
+            supported:SetPoint("TOPLEFT", boxFrame, "BOTTOMLEFT", 0, -12)
+            supported:SetJustifyH("LEFT")
+            supported:SetText(L["Supported import strings"] .. "\n\n- " .. L["CDM"] .. "\n- " .. L["Ayije"])
+            UI.SetTextMuted(supported)
 
             local errorText = window:CreateFontString(nil, "ARTWORK", "CDM_Font12")
-            errorText:SetPoint("TOPLEFT", boxFrame, "BOTTOMLEFT", 0, -6)
+            errorText:SetPoint("TOPLEFT", supported, "BOTTOMLEFT", 0, -6)
             errorText:SetWidth(464)
             errorText:SetJustifyH("LEFT")
             errorText:SetWordWrap(true)
@@ -957,6 +930,28 @@ local function CreateImportExportTab(page)
             cancel:SetText(L["Cancel"])
             cancel:SetScript("OnClick", function() popup:Hide() end)
 
+            local ayijeBtn = UI.CreateTextButton(window)
+            ayijeBtn:SetSize(110, 26)
+            ayijeBtn:SetPoint("BOTTOMLEFT", 18, 18)
+            ayijeBtn:SetText(L["Import Ayije"])
+
+            local ayijeHint = window:CreateFontString(nil, "ARTWORK", "CDM_Font12")
+            ayijeHint:SetPoint("LEFT", ayijeBtn, "RIGHT", 10, 0)
+            ayijeHint:SetWidth(142)
+            ayijeHint:SetJustifyH("LEFT")
+            ayijeHint:SetWordWrap(true)
+            ayijeHint:SetText(L["Requires AyijeCDM to be enabled and reloaded."])
+            UI.SetTextMuted(ayijeHint)
+
+            ayijeBtn:SetScript("OnClick", function()
+                popup:Hide()
+                StaticPopup_Show("CDM_CONFIRM_IMPORT_ALL_AYIJE_PROFILES", nil, nil, {
+                    onAccept = function()
+                        ShowImportResult(API:ImportAllAyijeProfiles())
+                    end,
+                })
+            end)
+
             popup:HookScript("OnHide", function() editBox:ClearFocus() end)
             importPopup = { overlay = popup, editBox = editBox, errorText = errorText }
         end
@@ -966,18 +961,14 @@ local function CreateImportExportTab(page)
         importPopup.editBox:SetFocus()
     end)
 
-    ayijeBtn:SetScript("OnClick", function()
-        StaticPopup_Show("CDM_CONFIRM_IMPORT_ALL_AYIJE_PROFILES", nil, nil, {
-            onAccept = function()
-                ShowImportResult(API:ImportAllAyijeProfiles())
-            end,
-        })
-    end)
+    local categories = UI.CreateModalOverlay()
+    local window = categories.window
+    openExport:SetScript("OnClick", function() categories:Show() end)
 
-    local exportHeader = UI.CreateHeader(page, L["Export Profile"])
-    exportHeader:SetPoint("TOPLEFT", importStatus, "BOTTOMLEFT", 0, -30)
+    local exportHeader = UI.CreateHeader(window, L["Export Profile"])
+    exportHeader:SetPoint("TOPLEFT", 18, -32)
 
-    local exportDesc = page:CreateFontString(nil, "ARTWORK", "CDM_Font14")
+    local exportDesc = window:CreateFontString(nil, "ARTWORK", "CDM_Font14")
     exportDesc:SetPoint("TOPLEFT", exportHeader, "BOTTOMLEFT", 0, -15)
     exportDesc:SetText(L["Select categories to export. Blizzard tracking for this spec is included."])
     UI.SetTextMuted(exportDesc)
@@ -994,7 +985,7 @@ local function CreateImportExportTab(page)
         if categoryDef then
             categoryCount = categoryCount + 1
             local checkbox = UI.CreateModernCheckbox(
-                page,
+                window,
                 categoryDef.label,
                 true,
                 nil
@@ -1014,12 +1005,14 @@ local function CreateImportExportTab(page)
         end
     end
 
-    local exportBtn = UI.CreateTextButton(page)
+    local exportBtn = UI.CreateTextButton(window)
     exportBtn:SetSize(120, 26)
     local rowCount = math.max(1, math.ceil(categoryCount / 3))
     local exportBtnYOffset = -12 - (rowCount * rowHeight) - 8
     exportBtn:SetPoint("TOPLEFT", exportDesc, "BOTTOMLEFT", 0, exportBtnYOffset)
     exportBtn:SetText(L["Export"])
+
+    window:SetSize(500, 154 + rowCount * rowHeight)
 
     local exportPopup
     local function ShowExportString(exportString)
@@ -1049,6 +1042,7 @@ local function CreateImportExportTab(page)
             popup:HookScript("OnHide", function() editBox:ClearFocus() end)
             exportPopup = { overlay = popup, editBox = editBox }
         end
+        categories:Hide()
         exportPopup.editBox:SetText(exportString)
         exportPopup.overlay:Show()
         exportPopup.editBox:HighlightText()
@@ -1071,15 +1065,15 @@ local function CreateImportExportTab(page)
         end
     end)
 
-    local exportAllBtn = UI.CreateTextButton(page)
+    local exportAllBtn = UI.CreateTextButton(window)
     exportAllBtn:SetSize(150, 26)
     exportAllBtn:SetPoint("LEFT", exportBtn, "RIGHT", 8, 0)
-    exportAllBtn:SetText(L["Export all profiles"])
+    exportAllBtn:SetText(L["Export all Profiles"])
     exportAllBtn:SetScript("OnClick", function()
         local exported, err = API:ExportAllProfiles()
         if exported then ShowExportString(exported)
         else print("|cffff0000[CDM]|r " .. (err or L["Export failed."])) end
     end)
-end
 
-ns.CreateImportExportTab = CreateImportExportTab
+    return importStatus
+end

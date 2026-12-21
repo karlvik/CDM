@@ -5,15 +5,6 @@ local ns = Runtime._OptionsNS
 local CDM = Runtime
 local UI = ns.ConfigUI
 local L = Runtime.L
-local Shared = ns.GroupEditorShared or {}
-
-local BAR_DISPLAY_NAMES = ns.BAR_DISPLAY_NAMES
-
-local MODE_OPTIONS = {
-    { value = "always",      label = L["Always"] },
-    { value = "never",       label = L["Never"] },
-    { value = "conditional", label = L["Conditional"] },
-}
 
 local COMBAT_OPTIONS = {
     { value = "nil",   label = L["Don't care"] },
@@ -52,50 +43,41 @@ local function SetLoadMode(classKey, barKey, mode)
     API:Refresh("RESOURCES", "LAYOUT")
 end
 
-local function SetDimmed(frame, dimmed)
-    frame:SetAlpha(dimmed and 0.4 or 1)
+local function SetBarEnabled(classKey, barKey, enabled)
+    local mode = GetLoadMode(classKey, barKey)
+    if enabled == (mode ~= "never") then return end
+    -- Keep the previous visibility choice even when filters are temporarily inactive.
+    if enabled then
+        local previous = CDM:GetBarSettingForClass(classKey, barKey, "resumeLoadMode")
+        CDM:SetBarSettingForClass(classKey, barKey, "resumeLoadMode", nil)
+        SetLoadMode(classKey, barKey, previous == "conditional" and "conditional" or "always")
+    else
+        CDM:SetBarSettingForClass(classKey, barKey, "resumeLoadMode", mode)
+        SetLoadMode(classKey, barKey, "never")
+    end
 end
 
-local function ShowBarLoad(loadPage, loadManager, classKey, barKey)
-    if not loadManager then return end
-
-    local sf, rc = loadManager.CreateScrollContent(800)
-    if not rc then return end
-
-    local yOff = 0
-    local gold = CDM.CONST.GOLD
-
-    local header = rc:CreateFontString(nil, "ARTWORK", "CDM_Font18")
-    header:SetText(BAR_DISPLAY_NAMES[barKey] or barKey)
-    header:SetTextColor(gold.r, gold.g, gold.b, 1)
+local function BuildVisibility(rc, manager, classKey, barKey, yOff, rebuild)
+    local mode = GetLoadMode(classKey, barKey)
+    if mode == "never" then return yOff end
+    local header = UI.CreateSectionDivider(rc, L["Visibility"])
     header:SetPoint("TOPLEFT", 0, yOff)
-    yOff = yOff - 30
-
-    local modeLabel = rc:CreateFontString(nil, "ARTWORK", "CDM_Font14")
-    modeLabel:SetText(L["Load Mode"])
-    modeLabel:SetPoint("TOPLEFT", 0, yOff)
-
-    local modeDD = UI.CreateDropdown(rc)
-    UI.PositionDropdownRow(modeDD, modeLabel, rc, 184, yOff, 280)
-    modeDD:SetDefaultText(L[GetLoadMode(classKey, barKey)] or L["Always"])
-    loadManager.RegisterDropdown(modeDD)
-    UI.SetupValueDropdown(modeDD, MODE_OPTIONS,
-        function() return GetLoadMode(classKey, barKey) end,
-        function(val)
-            SetLoadMode(classKey, barKey, val)
-            ShowBarLoad(loadPage, loadManager, classKey, barKey)
+    yOff = yOff - 26
+    local toggle = UI.CreateBrightCheckbox(rc, L["Use visibility filters"], mode == "conditional",
+        function(checked)
+            SetLoadMode(classKey, barKey, checked and "conditional" or "always")
+            rebuild(classKey, barKey)
         end)
-    yOff = yOff - 40
+    toggle:SetPoint("TOPLEFT", 0, yOff)
+    yOff = yOff - 36
+    if mode ~= "conditional" then return yOff end
 
     local condContainer = CreateFrame("Frame", nil, rc)
     condContainer:SetPoint("TOPLEFT", 0, yOff)
-    condContainer:SetPoint("RIGHT", 0, 0)
-
-    local isConditional = GetLoadMode(classKey, barKey) == "conditional"
-    SetDimmed(condContainer, not isConditional)
+    condContainer:SetPoint("TOPRIGHT", 0, yOff)
 
     local cYOff = 0
-    local load = GetLoad(classKey, barKey) or {}
+    local load = CDM:DeepCopy(GetLoad(classKey, barKey) or {})
 
     local function SaveLoad()
         local ld = {}
@@ -117,40 +99,33 @@ local function ShowBarLoad(loadPage, loadManager, classKey, barKey)
     local combatDD = UI.CreateDropdown(condContainer)
     UI.PositionDropdownRow(combatDD, combatLabel, condContainer, 184, cYOff, 280)
     combatDD:SetDefaultText(L["Don't care"])
-    if isConditional then loadManager.RegisterDropdown(combatDD) end
+    manager.RegisterDropdown(combatDD)
     UI.SetupValueDropdown(combatDD, COMBAT_OPTIONS,
         function() return ValueToTristate(load.combat) end,
         function(val)
             load.combat = TristateToValue(val)
             SaveLoad()
         end)
-    if not isConditional then combatDD:SetEnabled(false) end
     cYOff = cYOff - 40
 
-    local mountCB = UI.CreateModernCheckbox(condContainer, L["Hide when mounted"],
+    local mountCB = UI.CreateBrightCheckbox(condContainer, L["Hide when mounted"],
         load.hideMounted == true,
         function(val)
             load.hideMounted = val or nil
             SaveLoad()
         end)
     mountCB:SetPoint("TOPLEFT", 0, cYOff)
-    if not isConditional then
-        mountCB:SetEnabled(false)
-    end
     cYOff = cYOff - 40
 
     local _, playerClass = UnitClass("player")
     if barKey == "Mana" and playerClass == "DRUID" then
-        local feralCB = UI.CreateModernCheckbox(condContainer, L["Hide in Cat or Bear Form"],
+        local feralCB = UI.CreateBrightCheckbox(condContainer, L["Hide in Cat or Bear Form"],
             load.hideInFeralForm == true,
             function(val)
                 load.hideInFeralForm = val or nil
                 SaveLoad()
             end)
         feralCB:SetPoint("TOPLEFT", 0, cYOff)
-        if not isConditional then
-            feralCB:SetEnabled(false)
-        end
         cYOff = cYOff - 40
     end
 
@@ -167,7 +142,7 @@ local function ShowBarLoad(loadPage, loadManager, classKey, barKey)
             local specID = specInfo.specID
             local checked = specTable == nil or (specTable[specID] == true)
 
-            local cb = UI.CreateModernCheckbox(condContainer, specInfo.specName, checked,
+            local cb = UI.CreateBrightCheckbox(condContainer, specInfo.specName, checked,
                 function(val)
                     if not load.spec then
                         load.spec = {}
@@ -189,18 +164,17 @@ local function ShowBarLoad(loadPage, loadManager, classKey, barKey)
                     SaveLoad()
                 end)
             cb:SetPoint("TOPLEFT", 14, cYOff)
-            if not isConditional then
-                cb:SetEnabled(false)
-            end
             cYOff = cYOff - 28
         end
     end
 
     condContainer:SetHeight(math.abs(cYOff))
 
-    rc:SetHeight(math.abs(yOff) + math.abs(cYOff) + 20)
+    return yOff + cYOff - 10
 end
 
 ns.ResourceLoadUI = {
-    ShowBarLoad = ShowBarLoad,
+    BuildVisibility = BuildVisibility,
+    SetBarEnabled = SetBarEnabled,
+    GetLoadMode = GetLoadMode,
 }

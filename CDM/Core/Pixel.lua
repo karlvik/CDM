@@ -14,9 +14,15 @@ local cachedPixelSize = 1
 local cachedPhysH = 0
 local cachedScale = 1
 
+local function SafeNum(v)
+    if (not canaccessvalue or canaccessvalue(v)) and type(v) == "number" then
+        return v
+    end
+end
+
 function Pixel.Update()
     local physH = select(2, GetPhysicalScreenSize())
-    local scale = UIParent and UIParent.GetEffectiveScale and UIParent:GetEffectiveScale() or 1
+    local scale = UIParent and SafeNum(UIParent:GetEffectiveScale())
     if physH and physH > 0 and scale and scale > 0 then
         if physH == cachedPhysH and scale == cachedScale then
             return
@@ -27,18 +33,26 @@ function Pixel.Update()
     end
 end
 
-function Pixel.GetSize()
-    return cachedPixelSize
+-- One physical pixel in the target region's units. With no region,
+-- callers doing layout in UIParent coordinates keep the cached fast path.
+function Pixel.GetSize(region)
+    if not region or cachedPhysH == 0 then return cachedPixelSize end
+    local scale = SafeNum(region:GetEffectiveScale())
+    if not scale or scale <= 0 or scale == cachedScale then return cachedPixelSize end
+    return 768 / (cachedPhysH * scale)
+end
+
+local function SnapToStep(value, step)
+    if not value or value == 0 then return 0 end
+    local px = value / step
+    if px >= 0 then
+        return math_floor(px + 0.5) * step
+    end
+    return math_ceil(px - 0.5) * step
 end
 
 function Pixel.Snap(value)
-    if not value or value == 0 then return 0 end
-    local px = value / cachedPixelSize
-    if px >= 0 then
-        return math_floor(px + 0.5) * cachedPixelSize
-    else
-        return math_ceil(px - 0.5) * cachedPixelSize
-    end
+    return SnapToStep(value, cachedPixelSize)
 end
 
 function Pixel.HalfFloor(value)
@@ -61,18 +75,14 @@ end
 
 function Pixel.SetPoint(frame, point, relativeTo, relativePoint, x, y)
     if not frame then return end
-    frame:SetPoint(
-        point,
-        relativeTo,
-        relativePoint,
-        Pixel.Snap(x or 0),
-        Pixel.Snap(y or 0)
-    )
+    local step = Pixel.GetSize(frame)
+    frame:SetPoint(point, relativeTo, relativePoint, SnapToStep(x, step), SnapToStep(y, step))
 end
 
 function Pixel.SetSize(frame, w, h)
     if not frame then return end
-    frame:SetSize(Pixel.Snap(w), Pixel.Snap(h))
+    local step = Pixel.GetSize(frame)
+    frame:SetSize(SnapToStep(w, step), SnapToStep(h, step))
 end
 
 -- 0 = left/bottom, 1 = right/top.
@@ -81,12 +91,6 @@ local POINT_FRACTION = {
     LEFT        = { 0, 0.5 }, CENTER = { 0.5, 0.5 }, RIGHT       = { 1, 0.5 },
     BOTTOMLEFT  = { 0, 0 },   BOTTOM = { 0.5, 0 },   BOTTOMRIGHT = { 1, 0 },
 }
-
-local function SafeNum(v)
-    if type(v) == "number" and (not canaccessvalue or canaccessvalue(v)) then
-        return v
-    end
-end
 
 -- Snaps the resulting edge, not the offset. Pixel.SetPoint is useless when the
 -- anchor frame itself sits on a half pixel (e.g. a Blizzard frame centred on an
@@ -108,7 +112,7 @@ function Pixel.SetGridPoint(frame, point, relativeTo, relativePoint, x, y)
     local objH = objW and SafeNum(frame:GetHeight())
     local objScale = objH and SafeNum(frame:GetEffectiveScale())
     local relScale = objScale and SafeNum(relativeTo:GetEffectiveScale())
-    if not relScale or objScale <= 0 or cachedPhysH <= 0 then
+    if not relScale or relScale <= 0 or objScale <= 0 or cachedPhysH <= 0 then
         Pixel.SetPoint(frame, point, relativeTo, relativePoint, x, y)
         return
     end

@@ -1711,6 +1711,7 @@ local function UpdatePipBarVisuals(bar, powerType, barTexturePath, bgTexturePath
         CDM._Res.UpdateRuneCooldowns(bar)
     elseif powerType == POWER_TYPES.Essence then
         CDM._Res.UpdateEssenceCooldowns(bar)
+        CDM._Res.SyncEssenceBurst(bar)
     elseif powerType == POWER_TYPES.SoulShards then
         ApplySoulShardStates(bar)
     else

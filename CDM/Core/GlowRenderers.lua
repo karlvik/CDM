@@ -125,7 +125,7 @@ local PROC_LOOP = {
 function Renderers.StartAuraGlow(button, mask, data, w, h)
     local kind, color, cfg = data.glowType, data.glowColor, data.glowSettings
     local function Tint(t)
-        t:AddMaskTexture(mask)
+        if mask then t:AddMaskTexture(mask) end
         t:SetBlendMode("ADD")
         if color then
             t:SetDesaturated(true)

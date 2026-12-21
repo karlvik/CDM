@@ -475,6 +475,14 @@ local trackers = loadModule("Modules/Resources_Trackers", [[{
     maelstrom = SeedMaelstrom, spear = SeedTipOfTheSpear, devourer = SeedDevourer,
     charges = GetReadyCharges, ignore = OnIgnorePainSetText,
     setIgnore = function(f) ignorePainFrame = f end,
+    configureEssence = function(glow, native, colorEnabled, glowEnabled)
+        useEssenceSlot = native
+        cachedEssenceBurstGlow = glowEnabled ~= false
+        LCG, GetSpellInfo, UnitPartialPower = glow, function() end, function() return 0 end
+        cachedEssenceReadyColor = {r=1,g=0,b=0,a=1}
+        cachedEssenceBurstColor = {r=0,g=0,b=1,a=1}
+        cachedEssenceBurstColorEnabled = colorEnabled ~= false
+    end,
 }]])
 dofile("CDM/Modules/Resources_Conditions.lua")
 dofile("CDM/Modules/Tags.lua")
@@ -493,6 +501,147 @@ local function tag(kind)
     return f
 end
 local update = CDM._Res.UpdateBarValue
+do
+    local essence = resource(pt.Essence, 5)
+    for _, pip in ipairs(essence.pips) do
+        function pip:SetValue(value) self.value = value end
+        function pip:SetStatusBarColor(r, g, b) self.blue = b end
+    end
+    local glow = {
+        PixelGlow_Start = function(bar) bar.glowing = true end,
+        PixelGlow_Stop = function(bar) bar.glowing = false end,
+    }
+    trackers.configureEssence(glow, false)
+    local handlers, register = {}, CDM.RegisterEvent
+    function CDM:RegisterEvent(event, handler) handlers[event] = handler end
+    CDM._Res.EnableEvokerTracking()
+    CDM.RegisterEvent = register
+    local show, hide = "SPELL_ACTIVATION_OVERLAY_SHOW", "SPELL_ACTIVATION_OVERLAY_HIDE"
+    handlers[show](show, 359618)
+    assert(essence.glowing and essence.pips[1].blue == 1)
+    power = secret
+    handlers[hide](hide, 359618)
+    assert(not essence.glowing and essence.pips[1].blue == 0)
+    handlers[show](show, 369299)
+    handlers[show](show, 392268)
+    handlers[hide](hide, 369299)
+    assert(essence.glowing and essence.pips[1].blue == 1 and essence.pips[1].value == secret)
+    handlers[hide](hide, nil)
+    assert(not essence.glowing and essence.pips[1].blue == 0)
+    CDM._Res.DisableEvokerTracking()
+    handlers[show](show, 359618)
+    assert(not essence.glowing)
+    print("PASS legacy Essence Burst overlays, restricted power, overlapping procs and reset")
+
+    local create, add, listen = CreateFrame, methods.AddAuraSlot, CDM.RegisterCombatStateHandler
+    local previousRenderers = CDM.GlowRenderers
+    dofile("CDM/Core/GlowRenderers.lua")
+    local proxy, onCombat, onUpdate, onHide, slots, animations = nil, nil, nil, nil, 0, 0
+    local fills, regions = {}, {}
+    function CDM:RegisterCombatStateHandler(callback) onCombat = callback end
+    function essence:HookScript(event, handler)
+        if event == "OnUpdate" then onUpdate = handler else onHide = handler end
+    end
+    function essence:GetWidth() return 120 end
+    function essence:GetHeight() return 20 end
+    essence.pipPositions, essence.pipWidths = {}, {}
+    essence._lastPipTexturePath = "test"
+    for i, pip in ipairs(essence.pips) do
+        essence.pipPositions[i], essence.pipWidths[i] = (i - 1) * 24, 24
+        function pip:GetValue() return self.value end
+    end
+    function CreateFrame(kind, name, parent, template)
+        local frame = create()
+        if kind == "Frame" and parent == UIParent then
+            proxy = frame
+            frame.SetScale = noop
+            function proxy:SetPoint(_, target) assert(target == UIParent) end
+        elseif kind == "AuraContainer" then
+            assert(parent == proxy and parent ~= essence)
+        elseif kind == "StatusBar" then
+            assert(parent == proxy)
+            function frame:SetValue(value) self.value = value end
+            fills[frame] = true
+        else
+            error("unexpected frame in aura subtree")
+        end
+        return frame
+    end
+    function methods:AddAuraSlot(key, filter, opts)
+        assert(not combat and filter == "HELPFUL" and key == "essenceBurst")
+        local ids = opts.candidateFilters.includeSpellIDs
+        assert(ids[359618] and ids[369299] and ids[392268])
+        slots = slots + 1
+        regions, animations = {}, 0
+        local button = create()
+        function button:SetAllPoints(target) assert(target == proxy) end
+        function button:CreateTexture(_, layer)
+            local texture = create()
+            if layer == "ARTWORK" then
+                function texture:SetAllPoints(target)
+                    assert(fills[target], "aura texture anchored to a live pip")
+                    self.target = target
+                end
+                function texture:SetVertexColor(_, _, b) self.blue = b end
+                table.insert(regions, texture)
+            else
+                texture.SetColorTexture = noop
+                function texture:CreateAnimationGroup()
+                    animations = animations + 1
+                    return { SetLooping = noop, Play = noop, CreateAnimation = function()
+                        return { SetFromAlpha = noop, SetToAlpha = noop, SetDuration = noop, SetStartDelay = noop }
+                    end }
+                end
+            end
+            return texture
+        end
+        opts.initializeFrame(button)
+    end
+    trackers.configureEssence(glow, true)
+    essence.activePipCount = 5
+    combat = true
+    CDM._Res.SyncEssenceBurst(essence)
+    assert(not proxy and slots == 0)
+    combat = false
+    onCombat(false)
+    assert(lastUnit == "player" and animations == 8 and #regions == 5)
+    combat = true
+    update(pt.Essence)
+    for _, region in ipairs(regions) do
+        assert(region.target.value == secret and region.blue == 1)
+    end
+    power = 2
+    update(pt.Essence)
+    assert(regions[2].target.value == 1 and regions[3].target.value == 0)
+    onHide()
+    assert(proxy.opacity == 0)
+    onUpdate(essence)
+    assert(proxy.opacity == 1)
+    combat = false
+    CDM._Res.SyncEssenceBurst(essence)
+    assert(slots == 1)
+    trackers.configureEssence(glow, true, false, true)
+    CDM._Res.SyncEssenceBurst(essence)
+    assert(animations == 8 and #regions == 0)
+    trackers.configureEssence(glow, true, true, false)
+    essence.activePipCount = 4
+    CDM._Res.SyncEssenceBurst(essence)
+    assert(animations == 0 and #regions == 4)
+    local oldErrorHandler, reports = geterrorhandler, 0
+    function geterrorhandler() return function() reports = reports + 1 end end
+    function methods:AddAuraSlot() error("simulated denied aura binding") end
+    essence.activePipCount = 5
+    CDM._Res.SyncEssenceBurst(essence)
+    CDM._Res.SyncEssenceBurst(essence)
+    onUpdate(essence)
+    assert(reports == 1 and proxy.opacity == 0)
+    geterrorhandler = oldErrorHandler
+    CDM.GlowRenderers = previousRenderers
+    CreateFrame, methods.AddAuraSlot, CDM.RegisterCombatStateHandler = create, add, listen
+    power = 2
+    CDM.resourceBars[pt.Essence] = nil
+    print("PASS Essence Burst aura slot, combat deferral, glow and fill bindings")
+end
 local fragments = resource("SoulFragments", 6)
 update("SoulFragments")
 assert(fragments.pips[1].value == 0)

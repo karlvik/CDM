@@ -607,11 +607,11 @@ local function CreateEdges(frame, layer, sides, color)
         if side == "TOP" or side == "BOTTOM" then
             tex:SetPoint(side .. "LEFT", 0, 0)
             tex:SetPoint(side .. "RIGHT", 0, 0)
-            tex:SetHeight(1)
+            UI.SetPixelLine(tex)
         else
             tex:SetPoint("TOP" .. side, 0, 0)
             tex:SetPoint("BOTTOM" .. side, 0, 0)
-            tex:SetWidth(1)
+            UI.SetPixelLine(tex, true)
         end
         edges[#edges + 1] = tex
     end

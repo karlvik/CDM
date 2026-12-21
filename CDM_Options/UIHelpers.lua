@@ -17,30 +17,60 @@ local colorSwatchesByKey = {}
 
 UI.OUTLINE = { 0.21, 0.21, 0.23, 1 }
 
-local function CreateEdges(frame, region)
+-- A single UI unit can round down to zero pixels at fractional scales.
+local pixelLines = setmetatable({}, { __mode = "k" })
+
+local function SizePixelLine(texture, vertical)
+    local px = CDM.Pixel.GetSize(texture:GetParent())
+    if vertical then
+        texture:SetWidth(px)
+    else
+        texture:SetHeight(px)
+    end
+end
+
+function UI.SetPixelLine(texture, vertical)
+    -- Keep the two sides of a one-pixel strip from snapping independently
+    -- when a centered control or scrolling parent lands between pixels.
+    CDM.Pixel.DisableTextureSnap(texture)
+    pixelLines[texture] = vertical or false
+    SizePixelLine(texture, vertical)
+end
+
+local function RefreshPixelLines()
+    CDM.Pixel.Update()
+    for texture, vertical in pairs(pixelLines) do
+        SizePixelLine(texture, vertical)
+    end
+end
+
+CDM:RegisterEvent("UI_SCALE_CHANGED", RefreshPixelLines)
+CDM:RegisterEvent("DISPLAY_SIZE_CHANGED", RefreshPixelLines)
+
+function UI.CreateEdges(frame, region)
     local borders = {}
     local top = frame:CreateTexture(nil, "BORDER")
     top:SetPoint("TOPLEFT", region, "TOPLEFT", 0, 0)
     top:SetPoint("TOPRIGHT", region, "TOPRIGHT", 0, 0)
-    top:SetHeight(1)
+    UI.SetPixelLine(top)
     local bottom = frame:CreateTexture(nil, "BORDER")
     bottom:SetPoint("BOTTOMLEFT", region, "BOTTOMLEFT", 0, 0)
     bottom:SetPoint("BOTTOMRIGHT", region, "BOTTOMRIGHT", 0, 0)
-    bottom:SetHeight(1)
+    UI.SetPixelLine(bottom)
     local left = frame:CreateTexture(nil, "BORDER")
     left:SetPoint("TOPLEFT", region, "TOPLEFT", 0, 0)
     left:SetPoint("BOTTOMLEFT", region, "BOTTOMLEFT", 0, 0)
-    left:SetWidth(1)
+    UI.SetPixelLine(left, true)
     local right = frame:CreateTexture(nil, "BORDER")
     right:SetPoint("TOPRIGHT", region, "TOPRIGHT", 0, 0)
     right:SetPoint("BOTTOMRIGHT", region, "BOTTOMRIGHT", 0, 0)
-    right:SetWidth(1)
+    UI.SetPixelLine(right, true)
     borders[1], borders[2], borders[3], borders[4] = top, bottom, left, right
     return borders
 end
 
 function UI.OutlinePanel(frame, region)
-    for _, edge in ipairs(CreateEdges(frame, region)) do
+    for _, edge in ipairs(UI.CreateEdges(frame, region)) do
         edge:SetColorTexture(unpack(UI.OUTLINE))
     end
 end
@@ -78,7 +108,7 @@ end
 local function CreateControlSurface(frame)
     local background = frame:CreateTexture(nil, "BACKGROUND")
     background:SetAllPoints()
-    return background, CreateEdges(frame, frame)
+    return background, UI.CreateEdges(frame, frame)
 end
 
 local function SetControlBorder(borders, r, g, b, a)
@@ -106,17 +136,13 @@ end
 
 function UI.StyleDivider(texture)
     texture:SetColorTexture(0.21, 0.21, 0.23, 0.85)
-    texture:SetHeight(1)
+    UI.SetPixelLine(texture)
 end
 
 -- Same color and thickness as the idle outline of UI.CreateTextButton.
 function UI.StyleBorderLine(texture, vertical)
     texture:SetColorTexture(unpack(UI.OUTLINE))
-    if vertical then
-        texture:SetWidth(1)
-    else
-        texture:SetHeight(1)
-    end
+    UI.SetPixelLine(texture, vertical)
 end
 
 local ConfigMenuStyle = CreateFromMixins(MenuStyle1Mixin)
@@ -170,7 +196,7 @@ local function StyleAcquiredMenu(menu)
     UI.StyleScrollBar(menu, menu.ScrollBox)
 end
 
-local function StyleMenuElement(frame, description)
+local function StyleMenuElement(frame, description, menu, actionWidth)
     local fontString = frame.fontString
     if not fontString then return end
 
@@ -228,12 +254,12 @@ local function StyleMenuElement(frame, description)
 
     -- Explicit extents keep pooled full-row art out of content measurement.
     local textRight = frame.arrow and 28 or 10
-    return textLeft + math.ceil(fontString:GetUnboundedStringWidth()) + textRight, MENU_ROW_HEIGHT
+    return textLeft + math.ceil(fontString:GetUnboundedStringWidth()) + textRight + (actionWidth or 0), MENU_ROW_HEIGHT
 end
 
-local function StyleMenuDescription(description)
+local function StyleMenuDescription(description, initializer)
     for _, element in description:EnumerateElementDescriptions() do
-        element:AddInitializer(StyleMenuElement)
+        element:AddInitializer(initializer or StyleMenuElement)
         StyleMenuDescription(element)
     end
 end
@@ -245,11 +271,17 @@ local function CreateDropdownBase(parent)
     -- Keep the intrinsic dropdown's selection, refresh and submenu behavior.
     dropdown.menuMixin = ConfigMenuStyle
     local setupMenu = dropdown.SetupMenu
-    function dropdown:SetupMenu(generator)
+    function dropdown:SetupMenu(generator, actionWidth)
+        local initializer
+        if actionWidth then
+            initializer = function(frame, description, menu)
+                return StyleMenuElement(frame, description, menu, actionWidth)
+            end
+        end
         setupMenu(self, function(owner, rootDescription)
             rootDescription:AddMenuAcquiredCallback(StyleAcquiredMenu)
             generator(owner, rootDescription)
-            StyleMenuDescription(rootDescription)
+            StyleMenuDescription(rootDescription, initializer)
         end)
     end
     dropdown:HookScript("OnHide", function(self) self:CloseMenu() end)
@@ -444,7 +476,7 @@ function UI.CreateEditBox(parent, fontObject, panelOutline)
         local fill = editBox:CreateTexture(nil, "BORDER")
         fill:SetColorTexture(0.025, 0.025, 0.03, 1)
         editBox:HookScript("OnShow", function()
-            local px = CDM.Pixel.GetSize() * UIParent:GetEffectiveScale() / editBox:GetEffectiveScale()
+            local px = CDM.Pixel.GetSize(editBox)
             fill:SetPoint("TOPLEFT", px, -px)
             fill:SetPoint("BOTTOMRIGHT", -px, px)
         end)
@@ -738,6 +770,13 @@ local function CreateSliderInput(panel)
     return eb
 end
 
+function UI.CreateInlineSlider(parent, label, minVal, maxVal, currentVal, onValueChanged, labelWidth, sliderWidth)
+    local panel = UI.CreateModernSlider(parent, label, minVal, maxVal, currentVal, onValueChanged, labelWidth, sliderWidth)
+    panel.Input:ClearAllPoints()
+    panel.Input:SetPoint("LEFT", panel.Slider, "RIGHT", 12, 0)
+    return panel
+end
+
 function UI.CreateModernSlider(parent, label, minVal, maxVal, currentVal, onValueChanged, labelWidth, sliderWidth)
     currentVal = tonumber(currentVal) or minVal
     local lw = labelWidth or 200
@@ -939,7 +978,50 @@ function UI.RoundToInt(value)
     return math.floor(num + 0.5)
 end
 
-function UI.CreateModernCheckbox(parent, label, initialValue, onChange)
+function UI.CreateCompactSwitch(parent, label, read, write)
+    local button = CreateFrame("Button", nil, parent)
+    button:SetSize(30, 16)
+    button:SetHitRectInsets(-4, -4, -5, -5)
+    local track, edges = CreateControlSurface(button)
+    local thumb = button:CreateTexture(nil, "ARTWORK")
+    thumb:SetSize(10, 10)
+
+    local function Update(hovered)
+        local on = read()
+        thumb:ClearAllPoints()
+        if on then
+            thumb:SetPoint("RIGHT", -3, 0)
+            thumb:SetColorTexture(GOLD.r, GOLD.g, GOLD.b, 1)
+            track:SetColorTexture(0.19, 0.16, 0.035, 1)
+            SetControlBorder(edges, GOLD.r, GOLD.g, GOLD.b, hovered and 1 or 0.65)
+        else
+            thumb:SetPoint("LEFT", 3, 0)
+            thumb:SetColorTexture(0.65, 0.65, 0.68, 1)
+            track:SetColorTexture(0.065, 0.065, 0.08, 1)
+            SetControlBorder(edges, 0.55, 0.55, 0.58, hovered and 1 or 0.65)
+        end
+        if hovered then
+            GameTooltip:SetOwner(button, "ANCHOR_RIGHT")
+            GameTooltip:SetText(label)
+            GameTooltip:AddLine(on and L["Enabled"] or L["Disabled"], 1, 1, 1)
+            GameTooltip:Show()
+        end
+    end
+    button:SetScript("OnShow", function() Update(false) end)
+    button:SetScript("OnEnter", function() Update(true) end)
+    button:SetScript("OnLeave", function()
+        GameTooltip:Hide()
+        Update(false)
+    end)
+    button:SetScript("OnClick", function()
+        write(not read())
+        Update(true)
+    end)
+    Update(false)
+    return button
+end
+
+local function CreateCheckbox(parent, label, initialValue, onChange, uncheckedBrightness)
     local frame = CreateFrame("Frame", nil, parent)
     frame:SetSize(400, 26)
 
@@ -995,7 +1077,8 @@ function UI.CreateModernCheckbox(parent, label, initialValue, onChange)
         elseif checked or hovered then
             text:SetTextColor(1, 1, 1, 1)
         else
-            text:SetTextColor(0.55, 0.55, 0.55, 1)
+            local shade = uncheckedBrightness
+            text:SetTextColor(shade, shade, shade, 1)
         end
     end
 
@@ -1056,6 +1139,34 @@ end
 
 function UI.CreateHeader(parent, text, anchorFrame, yOffset)
     return CreateSectionHeader(parent, text, anchorFrame, yOffset, "CDM_Font18", -15, -10)
+end
+
+function UI.RestoreScrollOffset(sf, offset)
+    if not offset or offset <= 0 then return end
+    -- The scroll range updates after the new content has been laid out.
+    C_Timer.After(0, function()
+        if sf:GetParent() and sf:GetScrollChild() then
+            sf:SetVerticalScroll(math.min(offset, sf:GetVerticalScrollRange()))
+        end
+    end)
+end
+
+function UI.CreateSectionDivider(parent, text)
+    local header = UI.CreateHeader(parent, text)
+    local line = parent:CreateTexture(nil, "BACKGROUND")
+    UI.StyleDivider(line)
+    line:SetPoint("LEFT", header, "RIGHT", 12, 0)
+    line:SetPoint("RIGHT", parent, "RIGHT", -10, 0)
+    line:SetHeight(1)
+    return header
+end
+
+function UI.CreateModernCheckbox(parent, label, initialValue, onChange)
+    return CreateCheckbox(parent, label, initialValue, onChange, 0.55)
+end
+
+function UI.CreateBrightCheckbox(parent, label, initialValue, onChange)
+    return CreateCheckbox(parent, label, initialValue, onChange, 0.8)
 end
 
 function UI.CreateSubHeader(parent, text, anchorFrame, yOffset)
@@ -1726,13 +1837,52 @@ end
 UI.SUB_TAB_TOP = 1
 UI.SUB_TAB_HEIGHT = 38
 
+function UI.CreateNavSelection(btn, solidOutline)
+    btn.Selection = btn:CreateTexture(nil, "ARTWORK")
+    btn.Selection:SetPoint("TOPRIGHT")
+    btn.Selection:SetPoint("BOTTOMRIGHT")
+    btn.Selection:SetWidth(btn:GetWidth() * 0.60)
+    btn:HookScript("OnSizeChanged", function(self, width)
+        self.Selection:SetWidth(width * 0.60)
+    end)
+    btn.Selection:SetTexture("Interface\\AddOns\\CDM\\Media\\Textures\\SidebarSelectionGradient.tga")
+    btn.Selection:SetTexCoord(0, 1, 1, 1, 0, 0, 1, 0)
+    btn.Selection:SetVertexColor(GOLD.r, GOLD.g, GOLD.b, 0.15)
+
+    local outline = CreateFrame("Frame", nil, btn)
+    outline:SetPoint("TOPLEFT", 1, 0)
+    outline:SetPoint("BOTTOMRIGHT", -1, 0)
+    btn.SelectionOutline = outline
+    if solidOutline then
+        SetControlBorder(UI.CreateEdges(outline, outline), GOLD.r, GOLD.g, GOLD.b, 0.85)
+        return
+    end
+    local gold = GOLD
+    local right = outline:CreateTexture(nil, "ARTWORK")
+    right:SetPoint("TOPRIGHT")
+    right:SetPoint("BOTTOMRIGHT")
+    UI.SetPixelLine(right, true)
+    right:SetColorTexture(gold.r, gold.g, gold.b, 0.85)
+    for _, edge in ipairs({ "TOP", "BOTTOM" }) do
+        local line = outline:CreateTexture(nil, "ARTWORK")
+        line:SetPoint(edge .. "LEFT")
+        line:SetPoint(edge .. "RIGHT", -1, 0)
+        UI.SetPixelLine(line)
+        line:SetColorTexture(1, 1, 1, 1)
+        line:SetGradient("HORIZONTAL", CreateColor(gold.r, gold.g, gold.b, 0),
+            CreateColor(gold.r, gold.g, gold.b, 0.85))
+    end
+end
+
 -- pageLevel: for tab bars placed directly on a config category page. Matches the sidebar
 -- rows and font, and draws a line under the tabs out to the sidebar divider and panel border.
-function UI.CreateSubTabBar(parent, tabs, initialTab, fixedTabWidth, pageLevel)
+function UI.CreateSubTabBar(parent, tabs, initialTab, fixedTabWidth, pageLevel, segmented)
     -- Page-level tabs line up with page content, which starts at the group editors' LEFT_INSET.
     local BAR_INSET = pageLevel and 35 or 30
     local barTop, barHeight, tabHeight
-    if pageLevel then
+    if segmented then
+        barTop, barHeight, tabHeight = 0, 32, 30
+    elseif pageLevel then
         barTop, barHeight, tabHeight = UI.SUB_TAB_TOP, UI.SUB_TAB_HEIGHT, UI.SUB_TAB_HEIGHT
     else
         barTop, barHeight, tabHeight = 2, 37, 33
@@ -1741,6 +1891,11 @@ function UI.CreateSubTabBar(parent, tabs, initialTab, fixedTabWidth, pageLevel)
     barFrame:SetPoint("TOPLEFT", parent, "TOPLEFT", BAR_INSET, -barTop)
     barFrame:SetPoint("TOPRIGHT", parent, "TOPRIGHT", -BAR_INSET, -barTop)
     barFrame:SetHeight(barHeight)
+    if segmented then
+        local surface, edges = CreateControlSurface(barFrame)
+        surface:SetColorTexture(0.035, 0.035, 0.045, 1)
+        SetIdleBorder(edges, true)
+    end
 
     if pageLevel then
         UI.CreatePagePanels(parent, barFrame, BAR_INSET, 0)
@@ -1752,6 +1907,18 @@ function UI.CreateSubTabBar(parent, tabs, initialTab, fixedTabWidth, pageLevel)
 
     local function UpdateTabStyle(button, active)
         button.selected = active
+        if segmented then
+            button.Selection:SetShown(active)
+            button.SelectionOutline:SetShown(active)
+            if active then
+                button.Background:SetColorTexture(1, 1, 1, 0.035)
+                UI.SetTextWhite(button.label)
+            else
+                button.Background:SetColorTexture(1, 1, 1, 0)
+                UI.SetTextInactive(button.label)
+            end
+            return
+        end
         button.Underline:SetShown(active)
         if active then
             button.Background:SetColorTexture(1, 1, 1, 0.055)
@@ -1785,32 +1952,49 @@ function UI.CreateSubTabBar(parent, tabs, initialTab, fixedTabWidth, pageLevel)
 
         btn.Background = btn:CreateTexture(nil, "BACKGROUND")
         btn.Background:SetAllPoints()
-        btn.Underline = btn:CreateTexture(nil, "ARTWORK")
-        btn.Underline:SetColorTexture(GOLD.r, GOLD.g, GOLD.b, 0.8)
-        btn.Underline:SetHeight(3)
-        btn.Underline:SetPoint("BOTTOMLEFT", 0, 0)
-        btn.Underline:SetPoint("BOTTOMRIGHT", 0, 0)
+        if segmented then
+            UI.CreateNavSelection(btn, true)
+            btn.divider = btn:CreateTexture(nil, "ARTWORK")
+            btn.divider:SetPoint("TOPLEFT")
+            btn.divider:SetPoint("BOTTOMLEFT")
+            UI.SetPixelLine(btn.divider, true)
+            btn.divider:SetColorTexture(unpack(UI.OUTLINE))
+        else
+            btn.Underline = btn:CreateTexture(nil, "ARTWORK")
+            btn.Underline:SetColorTexture(GOLD.r, GOLD.g, GOLD.b, 0.8)
+            btn.Underline:SetHeight(3)
+            btn.Underline:SetPoint("BOTTOMLEFT", 0, 0)
+            btn.Underline:SetPoint("BOTTOMRIGHT", 0, 0)
+        end
 
-        local label = btn:CreateFontString(nil, "OVERLAY", pageLevel and "CDM_Font14" or "CDM_Font12")
+        local label = btn:CreateFontString(nil, "OVERLAY", (pageLevel or segmented) and "CDM_Font14" or "CDM_Font12")
         label:SetPoint("CENTER", 0, 0)
         label:SetText(info.label)
         btn.label = label
 
-        local textWidth = label:GetStringWidth()
-        btn:SetWidth(fixedTabWidth or math.max(textWidth + 28, 80))
-
-        if prevBtn then
-            btn:SetPoint("BOTTOMLEFT", prevBtn, "BOTTOMRIGHT", 4, 0)
+        if segmented then
+            label:ClearAllPoints()
+            label:SetJustifyH("CENTER")
+            label:SetWordWrap(false)
+            label:SetPoint("LEFT", 5, 0)
+            label:SetPoint("RIGHT", -5, 0)
         else
-            btn:SetPoint("BOTTOMLEFT", barFrame, "BOTTOMLEFT", 0, 0)
+            local textWidth = label:GetStringWidth()
+            btn:SetWidth(fixedTabWidth or math.max(textWidth + 28, 80))
+
+            if prevBtn then
+                btn:SetPoint("BOTTOMLEFT", prevBtn, "BOTTOMRIGHT", 4, 0)
+            else
+                btn:SetPoint("BOTTOMLEFT", barFrame, "BOTTOMLEFT", 0, 0)
+            end
+            prevBtn = btn
         end
-        prevBtn = btn
 
         btn:SetScript("OnClick", function() SelectTab(info.id) end)
         btn:SetScript("OnEnter", function(self)
             if not self.selected then
-                self.Background:SetColorTexture(1, 1, 1, 0.035)
-                self.label:SetTextColor(0.9, 0.9, 0.9, 1)
+                self.Background:SetColorTexture(1, 1, 1, segmented and 0.07 or 0.035)
+                if segmented then UI.SetTextWhite(self.label) else self.label:SetTextColor(0.9, 0.9, 0.9, 1) end
             end
         end)
         btn:SetScript("OnLeave", function(self) UpdateTabStyle(self, self.selected) end)
@@ -1824,10 +2008,38 @@ function UI.CreateSubTabBar(parent, tabs, initialTab, fixedTabWidth, pageLevel)
         subPages[info.id] = pg
     end
 
+    local function LayoutSegments()
+        local count = 0
+        for _, info in ipairs(tabs) do
+            if tabButtons[info.id]:IsShown() then count = count + 1 end
+        end
+        local width = barFrame:GetWidth() - 2
+        if count == 0 or width <= 0 then return end
+        local index, left = 0, 0
+        for _, info in ipairs(tabs) do
+            local btn = tabButtons[info.id]
+            if btn:IsShown() then
+                index = index + 1
+                local right = index == count and width or math.floor(index * width / count + 0.5)
+                btn:ClearAllPoints()
+                btn:SetPoint("TOPLEFT", barFrame, "TOPLEFT", left + 1, -1)
+                btn:SetWidth(right - left)
+                btn.divider:SetShown(index > 1)
+                left = right
+            end
+        end
+    end
+    if segmented then
+        barFrame:SetScript("OnSizeChanged", LayoutSegments)
+        barFrame:SetScript("OnShow", LayoutSegments)
+        LayoutSegments()
+    end
+
     SelectTab(initialTab or tabs[1].id)
 
     return {
         selectTab = SelectTab,
+        layoutSegments = segmented and LayoutSegments or nil,
         subPages = subPages,
         barFrame = barFrame,
         tabButtons = tabButtons,

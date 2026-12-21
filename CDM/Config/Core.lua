@@ -1933,12 +1933,12 @@ function CDM:ResetProfile()
     })
 end
 
-function CDM:RenameProfile(newName)
+function CDM:RenameProfile(newName, sourceName)
     if not newName or newName == "" then return false, "invalid_profile_name" end
     if CDM_RebornDB.profiles[newName] then return false, "profile_exists" end
     if InCombatLockdown() then return false, "combat_blocked" end
 
-    local oldName = self.activeProfileName
+    local oldName = sourceName or self.activeProfileName
     if oldName == newName then return false, "same_profile_name" end
     if not CDM_RebornDB.profiles[oldName] then return false, "profile_not_found" end
 

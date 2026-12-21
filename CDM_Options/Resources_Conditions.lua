@@ -198,16 +198,14 @@ end
 
 local function CreateCheckRow(parent, check, classKey, barKey, onChange, registerDropdown)
     local row = CreateFrame("Frame", nil, parent)
-    row:SetHeight(30)
-    row:SetPoint("LEFT", 0, 0)
-    row:SetPoint("RIGHT", 0, 0)
+    row:SetSize(428, 30)
 
     local xOff = 0
 
     local varOpts = BuildVarOptions(classKey, barKey)
     local varDD = UI.CreateDropdown(row)
     varDD:SetPoint("LEFT", xOff, 0)
-    varDD:SetWidth(130)
+    varDD:SetWidth(176)
     varDD:SetDefaultText(VAR_LABELS[check.var] or check.var)
     UI.SetupValueDropdown(varDD, varOpts,
         function() return check.var end,
@@ -230,7 +228,7 @@ local function CreateCheckRow(parent, check, classKey, barKey, onChange, registe
             onChange()
         end)
     if registerDropdown then registerDropdown(varDD) end
-    xOff = xOff + 135
+    xOff = xOff + 184
 
     if check.var == "powerValue" or check.var == "powerPercent" then
         local cmpDD = UI.CreateDropdown(row)
@@ -279,7 +277,7 @@ local function CreateCheckRow(parent, check, classKey, barKey, onChange, registe
         local specList = GetSpecList()
         local specDD = UI.CreateDropdown(row)
         specDD:SetPoint("LEFT", xOff, 0)
-        specDD:SetWidth(120)
+        specDD:SetWidth(146)
         local specName = ""
         for _, s in ipairs(specList) do
             if s.value == check.value then specName = s.label; break end
@@ -322,13 +320,14 @@ local function CreateOverrideColorRow(parent, label, color, onChange)
     local row = CreateFrame("Frame", nil, parent)
     row:SetSize(250, 24)
 
-    local cb = UI.CreateModernCheckbox(row, label, color ~= nil, function(checked)
+    local cb = UI.CreateBrightCheckbox(row, label, color ~= nil, function(checked)
         if checked then
             onChange({ r = 1, g = 1, b = 1, a = 1 })
         else
             onChange(nil)
         end
     end)
+    cb:SetWidth(145)
     cb:SetPoint("LEFT", 0, 0)
 
     if color then
@@ -342,7 +341,7 @@ local function CreateOverrideColorRow(parent, label, color, onChange)
     return row
 end
 
-local function ShowBarConditions(condPage, condManager, classKey, barKey)
+local function ShowBarConditions(condPage, condManager, classKey, barKey, offset)
     if not condManager then return end
 
     if barKey == "Stagger" or barKey == "Ironfur" or barKey == "IgnorePain" then
@@ -356,31 +355,44 @@ local function ShowBarConditions(condPage, condManager, classKey, barKey)
     local isPipBar = PIP_BARS[barKey] or false
     local conditions = GetConditions(classKey, barKey) or {}
 
-    local function Rebuild()
+    local function Rebuild(scrollToEnd)
         SetConditions(classKey, barKey, conditions)
-        ShowBarConditions(condPage, condManager, classKey, barKey)
+        ShowBarConditions(condPage, condManager, classKey, barKey, scrollToEnd == true and math.huge or sf:GetVerticalScroll())
     end
 
     local yOff = 0
 
-    local header = UI.CreateHeader(rc, BAR_DISPLAY_NAMES[barKey] or barKey)
-    header:SetPoint("TOPLEFT", 0, yOff)
-    yOff = yOff - 28
+    if #conditions == 0 then
+        local hint = rc:CreateFontString(nil, "ARTWORK", "CDM_Font14")
+        hint:SetPoint("TOPLEFT", 0, -6)
+        hint:SetText(L["Add a rule to change how this resource looks when a condition is met."])
+        UI.SetTextSubtle(hint)
+        yOff = -36
+    end
 
     for ruleIdx, rule in ipairs(conditions) do
+        local card = rc:CreateTexture(nil, "BACKGROUND")
+        card:SetPoint("TOPLEFT", 0, yOff)
+        card:SetColorTexture(1, 1, 1, 0.035)
         local ruleHeader = CreateFrame("Frame", nil, rc)
-        ruleHeader:SetPoint("TOPLEFT", 0, yOff)
-        ruleHeader:SetPoint("RIGHT", 0, 0)
-        ruleHeader:SetHeight(24)
+        ruleHeader:SetPoint("TOPLEFT", 12, yOff)
+        ruleHeader:SetPoint("TOPRIGHT", -20, yOff)
+        ruleHeader:SetHeight(40)
+        local strip = rc:CreateTexture(nil, "BORDER")
+        strip:SetPoint("TOPLEFT", 0, yOff)
+        strip:SetPoint("TOPRIGHT", -8, yOff)
+        strip:SetHeight(40)
+        strip:SetColorTexture(1, 1, 1, 0.045)
 
         local ruleLabel = ruleHeader:CreateFontString(nil, "ARTWORK", "CDM_Font14")
         ruleLabel:SetPoint("LEFT", 0, 0)
         ruleLabel:SetText(L["Rule"] .. " " .. ruleIdx)
-        UI.SetTextSubtle(ruleLabel)
+        local gold = CDM.CONST.GOLD
+        ruleLabel:SetTextColor(gold.r, gold.g, gold.b)
 
         local deleteRuleBtn = UI.CreateTextButton(ruleHeader)
-        deleteRuleBtn:SetSize(20, 20)
-        deleteRuleBtn:SetText("X")
+        deleteRuleBtn:SetSize(82, 24)
+        deleteRuleBtn:SetText(L["Delete"])
         deleteRuleBtn:SetPoint("RIGHT", 2, 0)
         deleteRuleBtn:SetScript("OnClick", function()
             table.remove(conditions, ruleIdx)
@@ -389,8 +401,8 @@ local function ShowBarConditions(condPage, condManager, classKey, barKey)
 
         if ruleIdx > 1 then
             local moveUpBtn = UI.CreateTextButton(ruleHeader)
-            moveUpBtn:SetSize(30, 20)
-            moveUpBtn:SetText("Up")
+            moveUpBtn:SetSize(62, 24)
+            moveUpBtn:SetText(L["Up"])
             moveUpBtn:SetPoint("RIGHT", deleteRuleBtn, "LEFT", -2, 0)
             moveUpBtn:SetScript("OnClick", function()
                 conditions[ruleIdx], conditions[ruleIdx - 1] = conditions[ruleIdx - 1], conditions[ruleIdx]
@@ -400,27 +412,26 @@ local function ShowBarConditions(condPage, condManager, classKey, barKey)
 
         if ruleIdx < #conditions then
             local moveDownBtn = UI.CreateTextButton(ruleHeader)
-            moveDownBtn:SetSize(30, 20)
-            moveDownBtn:SetText("Dn")
-            moveDownBtn:SetPoint("RIGHT", deleteRuleBtn, "LEFT", ruleIdx > 1 and -34 or -2, 0)
+            moveDownBtn:SetSize(62, 24)
+            moveDownBtn:SetText(L["Down"])
+            moveDownBtn:SetPoint("RIGHT", deleteRuleBtn, "LEFT", ruleIdx > 1 and -70 or -4, 0)
             moveDownBtn:SetScript("OnClick", function()
                 conditions[ruleIdx], conditions[ruleIdx + 1] = conditions[ruleIdx + 1], conditions[ruleIdx]
                 Rebuild()
             end)
         end
 
-        yOff = yOff - 28
+        yOff = yOff - 50
 
         if isPipBar then
-            local targetLabel = rc:CreateFontString(nil, "ARTWORK", "CDM_Font14")
-            targetLabel:SetPoint("TOPLEFT", 4, yOff)
+            local targetLabel = ruleHeader:CreateFontString(nil, "ARTWORK", "CDM_Font14")
+            targetLabel:SetPoint("LEFT", 102, 0)
             targetLabel:SetText(L["Target:"])
 
             local targetOpts = BuildTargetOptions(barKey, classKey)
-            local targetDD = UI.CreateDropdown(rc)
+            local targetDD = UI.CreateDropdown(ruleHeader)
             targetDD:SetPoint("LEFT", targetLabel, "RIGHT", 8, 0)
             targetDD:SetWidth(100)
-            local curTarget = rule.target and tostring(rule.target) or "nil"
             local targetText = L["All"]
             if rule.target then targetText = L["Pip"] .. " " .. rule.target end
             targetDD:SetDefaultText(targetText)
@@ -431,18 +442,16 @@ local function ShowBarConditions(condPage, condManager, classKey, barKey)
                     rule.target = val ~= "nil" and tonumber(val) or nil
                     Rebuild()
                 end)
-            yOff = yOff - 32
         end
 
         local ifLabel = rc:CreateFontString(nil, "ARTWORK", "CDM_Font14")
-        ifLabel:SetPoint("TOPLEFT", 4, yOff)
+        ifLabel:SetPoint("TOPLEFT", 14, yOff - 8)
         if ruleIdx == 1 then
             ifLabel:SetText(L["If:"])
         else
             ifLabel:SetText(L["Else If:"])
         end
         UI.SetTextSubtle(ifLabel)
-        yOff = yOff - 20
 
         local check = rule.check
         local isCompound = check.op ~= nil
@@ -451,15 +460,14 @@ local function ShowBarConditions(condPage, condManager, classKey, barKey)
         for checkIdx, leaf in ipairs(checks) do
             if checkIdx > 1 then
                 local opLabel = rc:CreateFontString(nil, "ARTWORK", "CDM_GameFontNormalSmall")
-                opLabel:SetPoint("TOPLEFT", 20, yOff)
-                opLabel:SetText("AND")
+                opLabel:SetPoint("TOPLEFT", 14, yOff - 8)
+                opLabel:SetText(L["AND"])
                 UI.SetTextMuted(opLabel)
-                yOff = yOff - 16
             end
 
             local regDD = condManager and condManager.RegisterDropdown or nil
             local checkRow = CreateCheckRow(rc, leaf, classKey, barKey, Rebuild, regDD)
-            checkRow:SetPoint("TOPLEFT", 20, yOff)
+            checkRow:SetPoint("TOPLEFT", 94, yOff)
             checkRow.deleteBtn:SetScript("OnClick", function()
                 if isCompound then
                     table.remove(checks, checkIdx)
@@ -477,8 +485,8 @@ local function ShowBarConditions(condPage, condManager, classKey, barKey)
         end
 
         local addCheckBtn = UI.CreateTextButton(rc)
-        addCheckBtn:SetSize(100, 20)
-        addCheckBtn:SetPoint("TOPLEFT", 20, yOff)
+        addCheckBtn:SetSize(116, 24)
+        addCheckBtn:SetPoint("TOPLEFT", 94, yOff)
         addCheckBtn:SetText(L["+ Add Check"])
         addCheckBtn:SetScript("OnClick", function()
             local newLeaf = DefaultLeaf(barKey)
@@ -489,18 +497,23 @@ local function ShowBarConditions(condPage, condManager, classKey, barKey)
             end
             Rebuild()
         end)
-        yOff = yOff - 28
+        yOff = yOff - 35
+        local divider = rc:CreateTexture(nil, "ARTWORK")
+        UI.StyleDivider(divider)
+        divider:SetPoint("TOPLEFT", 12, yOff)
+        divider:SetPoint("TOPRIGHT", -20, yOff)
+        divider:SetHeight(1)
+        yOff = yOff - 12
 
         local thenLabel = rc:CreateFontString(nil, "ARTWORK", "CDM_Font14")
-        thenLabel:SetPoint("TOPLEFT", 4, yOff)
+        thenLabel:SetPoint("TOPLEFT", 14, yOff - 5)
         thenLabel:SetText(L["Then:"])
         UI.SetTextSubtle(thenLabel)
-        yOff = yOff - 22
 
         local ov = rule.overrides or {}
 
         if not rule.target then
-            local alphaCb = UI.CreateModernCheckbox(rc, L["Alpha"], ov.alpha ~= nil, function(checked)
+            local alphaCb = UI.CreateBrightCheckbox(rc, L["Alpha"], ov.alpha ~= nil, function(checked)
                 if checked then
                     ov.alpha = 1.0
                 else
@@ -509,20 +522,21 @@ local function ShowBarConditions(condPage, condManager, classKey, barKey)
                 rule.overrides = ov
                 Rebuild()
             end)
-            alphaCb:SetPoint("TOPLEFT", 20, yOff)
+            alphaCb:SetWidth(100)
+            alphaCb:SetPoint("TOPLEFT", 94, yOff - 8)
 
             if ov.alpha ~= nil then
-                local alphaSlider = UI.CreateModernSlider(rc, "", 0, 100,
+                local alphaSlider = UI.CreateInlineSlider(rc, "", 0, 100,
                     math.floor((ov.alpha or 1) * 100),
                     function(val)
                         ov.alpha = val / 100
                         rule.overrides = ov
                         SetConditions(classKey, barKey, conditions)
-                    end, 0, 140)
-                alphaSlider:SetPoint("LEFT", alphaCb.label, "RIGHT", 16, 0)
+                    end, 0, 230)
+                alphaSlider:SetPoint("TOPLEFT", 204, yOff)
             end
 
-            yOff = yOff - 28
+            yOff = yOff - 44
         end
 
         local colorRow = CreateOverrideColorRow(rc, L["Bar Color"], ov.color, function(newColor)
@@ -530,8 +544,7 @@ local function ShowBarConditions(condPage, condManager, classKey, barKey)
             rule.overrides = ov
             Rebuild()
         end)
-        colorRow:SetPoint("TOPLEFT", 20, yOff)
-        yOff = yOff - 28
+        colorRow:SetPoint("TOPLEFT", 94, yOff)
 
         local isFullCheck = rule.check and rule.check.var == "powerFull" and rule.check.value == true
         if not rule.target and not isFullCheck then
@@ -540,8 +553,7 @@ local function ShowBarConditions(condPage, condManager, classKey, barKey)
                 rule.overrides = ov
                 Rebuild()
             end)
-            bgRow:SetPoint("TOPLEFT", 20, yOff)
-            yOff = yOff - 28
+            bgRow:SetPoint("TOPLEFT", 342, yOff)
         end
 
         if not rule.target then
@@ -550,19 +562,13 @@ local function ShowBarConditions(condPage, condManager, classKey, barKey)
                 rule.overrides = ov
                 Rebuild()
             end)
-            tagColorRow:SetPoint("TOPLEFT", 20, yOff)
-            yOff = yOff - 28
+            if not isFullCheck then yOff = yOff - 30 end
+            tagColorRow:SetPoint("TOPLEFT", isFullCheck and 342 or 94, yOff)
         end
 
-        yOff = yOff - 30
-
-        local divider = rc:CreateTexture(nil, "ARTWORK")
-        UI.StyleDivider(divider)
-        divider:SetPoint("TOPLEFT", 0, yOff)
-        divider:SetPoint("RIGHT", -10, 0)
-        local dH = divider:GetHeight()
-        divider:SetHeight(dH > 0 and dH or 2)
-        yOff = yOff - 10
+        yOff = yOff - 36
+        card:SetPoint("BOTTOMRIGHT", rc, "TOPRIGHT", -8, yOff)
+        yOff = yOff - 12
     end
 
     local addRuleBtn = UI.CreateTextButton(rc)
@@ -571,11 +577,12 @@ local function ShowBarConditions(condPage, condManager, classKey, barKey)
     addRuleBtn:SetText(L["+ Add Rule"])
     addRuleBtn:SetScript("OnClick", function()
         conditions[#conditions + 1] = NewRule(barKey)
-        Rebuild()
+        Rebuild(true)
     end)
     yOff = yOff - 30
 
     rc:SetHeight(math.abs(yOff) + 20)
+    UI.RestoreScrollOffset(sf, offset)
 end
 
 ns.ResourceConditionsUI = {

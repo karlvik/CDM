@@ -1264,14 +1264,15 @@ end
 local ESSENCE_RECHARGE_RATE_SPELL_ID = 361227
 local ESSENCE_GLOW_KEY = "CDM_EssenceBurst"
 
-local ESSENCE_BURST_OVERLAY_SPELL_IDS = {
+local ESSENCE_BURST_IDS = {
     [359618] = true, -- Essence Burst (Devastation)
     [361519] = true, -- Essence Burst (secondary overlay)
     [369299] = true, -- Essence Burst (Preservation)
     [392268] = true, -- Essence Burst (Augmentation)
 }
 
-local availableEssenceBursts = 0
+local activeEssenceOverlays = {}
+local evokerTrackingEnabled = false
 local essencePrevPartial = 0
 local essencePrevPower = 0
 local essenceRechargeRate = 0.2
@@ -1284,7 +1285,7 @@ local function GetEssenceRechargeRate()
     return 0.2
 end
 
-local function CountActiveProcOverlays(spellIDs)
+local function CountActiveProcOverlays(spellIDs, activeIDs)
     local overlayFrame = _G.SpellActivationOverlayFrame
     if not overlayFrame then return 0 end
 
@@ -1294,14 +1295,171 @@ local function CountActiveProcOverlays(spellIDs)
         if child and CDM.CanAccessViewerObject(child) and IsSafeNumber(child.spellID)
             and spellIDs[child.spellID] and child:IsShown() then
             active = active + 1
+            if activeIDs then activeIDs[child.spellID] = true end
         end
     end
     return active
 end
 
+-- Aura slots cannot inherit the resource bar's scripts or layout anchors.
+-- Only copy geometry and values across the boundary. All descendants of the
+-- aura button are built inside initializeFrame and never accessed afterwards.
+local useEssenceSlot = select(4, GetBuildInfo()) >= 120100
+local burstSlot
+local burstGlowStyle = {
+    glowType = "pixel", glowColor = { 0.95, 0.95, 0.32, 1 },
+    glowSettings = { pixelLines = 8, pixelXOffset = 1, pixelYOffset = 1,
+        pixelThickness = 1, pixelLength = 0, pixelFrequency = 0.2 },
+}
+
+local function UpdateBurstPosition(bar)
+    local slot = burstSlot
+    local proxy = slot.proxy
+    local x, y, w, h = bar:GetRect()
+    if not bar:IsVisible() or not IsSafeNumber(x) or not IsSafeNumber(y)
+        or not IsSafeNumber(w) or not IsSafeNumber(h) or w <= 0 or h <= 0 then
+        proxy:SetAlpha(0)
+        return
+    end
+    local scale = bar:GetEffectiveScale() / UIParent:GetEffectiveScale()
+    if slot.x ~= x or slot.y ~= y or slot.w ~= w or slot.h ~= h or slot.scale ~= scale then
+        if InCombatLockdown() and proxy:IsProtected() then
+            slot.pending = true
+            proxy:SetAlpha(0)
+            return
+        end
+        proxy:ClearAllPoints()
+        proxy:SetScale(scale)
+        proxy:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", x, y)
+        proxy:SetSize(w, h)
+        slot.x, slot.y, slot.w, slot.h, slot.scale = x, y, w, h, scale
+    end
+    proxy:SetAlpha(bar:GetEffectiveAlpha())
+end
+
+-- Retire only this effect if the client refuses a binding. Never retry a
+-- failed layout from every resource refresh or every frame.
+local function FailBurstSlot(slot, err)
+    if slot.failed then return end
+    slot.failed, slot.recharging = true, nil
+    slot.proxy:SetAlpha(0)
+    geterrorhandler()(err)
+end
+
+local function PlaceBurstSlot(bar)
+    if burstSlot.failed or not burstSlot.enabled then return end
+    local ok, err = pcall(UpdateBurstPosition, bar)
+    if not ok then FailBurstSlot(burstSlot, err) end
+end
+
+local function BindBurstSlot(slot, count, color)
+    local proxy = slot.proxy
+    local container = CreateFrame("AuraContainer", nil, proxy, "CustomAuraContainerTemplate")
+    slot.container = container
+    container:SetSize(1, 1)
+    container:SetPoint("CENTER", proxy)
+    container:AddAuraSlot("essenceBurst", "HELPFUL", {
+        candidateFilters = { includeSpellIDs = ESSENCE_BURST_IDS },
+        initializeFrame = function(button)
+            if slot.container ~= container or slot.failed then return end
+            if InCombatLockdown() then
+                slot.pending, slot.key = true, nil
+                return
+            end
+            button:EnableMouse(false)
+            button:ClearAllPoints()
+            button:SetAllPoints(proxy)
+            if slot.glow then
+                CDM.GlowRenderers.StartAuraGlow(button, nil, burstGlowStyle, slot.width, slot.height)
+            end
+            for i = 1, count do
+                local region = button:CreateTexture(nil, "ARTWORK")
+                region:SetAllPoints(slot.fills[i]:GetStatusBarTexture())
+                region:SetTexture(slot.texture)
+                region:SetVertexColor(color.r, color.g, color.b, color.a or 1)
+            end
+        end,
+    })
+    container:SetUnit("player")
+    container:UpdateAllAuras()
+end
+
+local function ConfigureBurstSlot(slot)
+    local bar, proxy = slot.bar, slot.proxy
+    local color = cachedEssenceBurstColorEnabled and cachedEssenceBurstColor
+    local count = color and bar.activePipCount or 0
+    local width, height = bar:GetWidth(), bar:GetHeight()
+    local texture = bar._lastPipTexturePath or CDM_C.TEX_WHITE8X8
+    local key = table.concat({ width, height, count, texture, cachedEssenceBurstGlow and 1 or 0,
+        color and color.r or 0, color and color.g or 0, color and color.b or 0, color and color.a or 1 }, "/")
+    proxy:SetFrameStrata(bar:GetFrameStrata())
+    proxy:SetFrameLevel(bar:GetFrameLevel() + 1)
+    slot.count = count
+    -- Invisible, script-free status bars supply the fill edges. Secret power
+    -- goes straight to the widget, never through arithmetic or a comparison.
+    for i = 1, count do
+        local fill = slot.fills[i]
+        if not fill then
+            fill = CreateFrame("StatusBar", nil, proxy)
+            fill:SetStatusBarTexture(CDM_C.TEX_WHITE8X8)
+            fill:SetAlpha(0)
+            slot.fills[i] = fill
+        end
+        fill:ClearAllPoints()
+        fill:SetPoint("TOPLEFT", proxy, "TOPLEFT", bar.pipPositions[i], 0)
+        fill:SetSize(bar.pipWidths[i], height)
+        fill:SetMinMaxValues(bar.pips[i]:GetMinMaxValues())
+        fill:SetValue(bar.pips[i]:GetValue(), Enum.StatusBarInterpolation.Immediate)
+    end
+    if slot.key == key then return end
+    if slot.container then
+        slot.container:Hide()
+        if slot.container.SetEnabled then slot.container:SetEnabled(false) end
+    end
+    slot.width, slot.height, slot.texture = width, height, texture
+    slot.glow, slot.key = cachedEssenceBurstGlow, key
+    BindBurstSlot(slot, count, color)
+end
+
+local function OnBurstCombatChange(inCombat)
+    if not inCombat and burstSlot and burstSlot.pending then
+        res.SyncEssenceBurst(burstSlot.bar)
+    end
+end
+
+function res.SyncEssenceBurst(bar)
+    if not useEssenceSlot then return end
+    local enabled = cachedEssenceBurstGlow or cachedEssenceBurstColorEnabled
+    if not burstSlot then
+        if not enabled then return end
+        burstSlot = { bar = bar, fills = {}, count = 0 }
+        CDM:RegisterCombatStateHandler(OnBurstCombatChange)
+    end
+    local slot = burstSlot
+    if slot.failed then return end
+    slot.pending = InCombatLockdown()
+    slot.enabled = enabled
+    if not enabled then
+        if slot.proxy then slot.proxy:SetAlpha(0) end
+        return
+    end
+    if slot.pending then return end
+    if not slot.proxy then
+        slot.proxy = CreateFrame("Frame", nil, UIParent)
+        slot.proxy:EnableMouse(false)
+        slot.proxy:SetAlpha(0)
+        bar:HookScript("OnHide", function() slot.proxy:SetAlpha(0) end)
+        bar:HookScript("OnUpdate", PlaceBurstSlot)
+    end
+    PlaceBurstSlot(bar)
+    if slot.failed then return end
+    local ok, err = pcall(ConfigureBurstSlot, slot)
+    if not ok then FailBurstSlot(slot, err) end
+end
+
 local function UpdateEssenceBurstGlow(bar)
-    if not LCG or not bar then return end
-    local show = cachedEssenceBurstGlow and availableEssenceBursts > 0 and bar:IsShown()
+    if useEssenceSlot or not LCG or not bar then return end
+    local show = cachedEssenceBurstGlow and next(activeEssenceOverlays) ~= nil and bar:IsShown()
     if show and not bar._cdmEssenceGlowActive then
         LCG.PixelGlow_Start(bar, nil, nil, 0.2, nil, nil, 1, 1, false, ESSENCE_GLOW_KEY)
         bar._cdmEssenceGlowActive = true
@@ -1312,14 +1470,14 @@ local function UpdateEssenceBurstGlow(bar)
 end
 
 local function ResolveEssenceDisplayColors(current, max)
-    if cachedEssenceBurstColorEnabled and availableEssenceBursts > 0 then
+    if cachedEssenceBurstColorEnabled and next(activeEssenceOverlays) ~= nil then
         return cachedEssenceBurstColor, cachedEssenceBurstColor
     end
 
     local readyColor = cachedEssenceReadyColor or GetPowerColor(POWER_TYPES.Essence)
     local rechargingColor = cachedEssenceRechargingColor or readyColor
 
-    if cachedEssenceDynamicColors then
+    if cachedEssenceDynamicColors and current and max then
         if current >= max then
             readyColor = cachedEssenceCapColor or readyColor
         elseif current >= max - 1 then
@@ -1345,7 +1503,11 @@ local function EssenceFillingPipOnUpdate(pip, elapsed)
     end
 
     local smooth = math_min(1, previous + elapsed * essenceRechargeRate)
-    pip:SetValue(math_max(smooth, actual), Enum.StatusBarInterpolation.Immediate)
+    local value = math_max(smooth, actual)
+    pip:SetValue(value, Enum.StatusBarInterpolation.Immediate)
+    if burstSlot and burstSlot.enabled and burstSlot.recharging then
+        burstSlot.recharging:SetValue(value, Enum.StatusBarInterpolation.Immediate)
+    end
 end
 
 local function ApplyEssenceStates(bar, current, max, readyColor, rechargingColor)
@@ -1389,13 +1551,21 @@ local function UpdateEssenceCooldowns(bar)
 
     local current = UnitPower("player", POWER_TYPES.Essence)
     local max = UnitPowerMax("player", POWER_TYPES.Essence)
+    local slot = burstSlot
+    if slot then slot.recharging = nil end
 
     if not IsSafeNumber(current) or not IsSafeNumber(max) then
-        -- The engine can still fill whole essence without Lua comparisons.
+        -- Burst color depends only on the overlay, even when power is secret.
+        local readyColor = ResolveEssenceDisplayColors(nil, nil)
         for i, pip in ipairs(bar.pips) do
             pip:SetScript("OnUpdate", nil)
             pip:SetMinMaxValues(i - 1, i)
-            if current ~= nil then pip:SetValue(current, Enum.StatusBarInterpolation.Immediate) end
+            SetStatusBarColorIfChanged(pip, readyColor)
+            pip:SetValue(current, Enum.StatusBarInterpolation.Immediate)
+            if slot and slot.enabled and not slot.failed and i <= slot.count then
+                slot.fills[i]:SetMinMaxValues(i - 1, i)
+                slot.fills[i]:SetValue(current, Enum.StatusBarInterpolation.Immediate)
+            end
         end
         bar._essenceRange = true
         bar.hasEssenceRecharging = false
@@ -1421,48 +1591,51 @@ local function UpdateEssenceCooldowns(bar)
 
     local readyColor, rechargingColor = ResolveEssenceDisplayColors(current, max)
     ApplyEssenceStates(bar, current, max, readyColor, rechargingColor)
+    if slot and slot.enabled and not slot.failed then
+        for i = 1, slot.count do
+            local fill = slot.fills[i]
+            fill:SetMinMaxValues(0, 1)
+            fill:SetValue(bar.pips[i]:GetValue(), Enum.StatusBarInterpolation.Immediate)
+            if i == current + 1 then slot.recharging = fill end
+        end
+    end
     UpdateEssenceBurstGlow(bar)
     bar.hasEssenceRecharging = (current < max)
 end
 
-local function RefreshEssenceBurstState()
-    local bursts = CountActiveProcOverlays(ESSENCE_BURST_OVERLAY_SPELL_IDS)
-    if bursts == availableEssenceBursts then return end
-    availableEssenceBursts = bursts
-    res.UpdateBarValue(POWER_TYPES.Essence)
-    UpdateEssenceBurstGlow(CDM.resourceBars[POWER_TYPES.Essence])
-end
-
-local function OnEssenceOverlayShow(event, spellID)
-    if IsSafeNumber(spellID) and ESSENCE_BURST_OVERLAY_SPELL_IDS[spellID] then
-        RefreshEssenceBurstState()
+-- Overlay frames can appear after SHOW and linger after HIDE. Track the
+-- event IDs directly, including overlapping procs and the all-hidden reset.
+local function OnEssenceOverlay(event, spellID)
+    if not evokerTrackingEnabled or issecretvalue(spellID) then return end
+    local wasActive = next(activeEssenceOverlays) ~= nil
+    if event == "SPELL_ACTIVATION_OVERLAY_HIDE" and spellID == nil then
+        table_wipe(activeEssenceOverlays)
+    elseif IsSafeNumber(spellID) and ESSENCE_BURST_IDS[spellID] then
+        activeEssenceOverlays[spellID] = event == "SPELL_ACTIVATION_OVERLAY_SHOW" or nil
+    else
+        return
     end
-end
-
-local function OnEssenceOverlayHide(event, spellID)
-    -- nil spellID means "all overlays reset"; a specific ID is still animating
-    -- out when the event fires, so re-count shortly after.
-    if spellID == nil then
-        RefreshEssenceBurstState()
-    elseif IsSafeNumber(spellID) and ESSENCE_BURST_OVERLAY_SPELL_IDS[spellID] then
-        C_Timer.After(0.2, RefreshEssenceBurstState)
+    if wasActive ~= (next(activeEssenceOverlays) ~= nil) then
+        res.UpdateBarValue(POWER_TYPES.Essence)
     end
 end
 
 function res.EnableEvokerTracking()
     essenceRechargeRate = GetEssenceRechargeRate()
-    res.RegisterResEvent("SPELL_ACTIVATION_OVERLAY_SHOW", OnEssenceOverlayShow)
-    res.RegisterResEvent("SPELL_ACTIVATION_OVERLAY_HIDE", OnEssenceOverlayHide)
-    availableEssenceBursts = CountActiveProcOverlays(ESSENCE_BURST_OVERLAY_SPELL_IDS)
+    evokerTrackingEnabled = true
+    if not useEssenceSlot then
+        CDM:RegisterEvent("SPELL_ACTIVATION_OVERLAY_SHOW", OnEssenceOverlay)
+        CDM:RegisterEvent("SPELL_ACTIVATION_OVERLAY_HIDE", OnEssenceOverlay)
+        CountActiveProcOverlays(ESSENCE_BURST_IDS, activeEssenceOverlays)
+    end
     C_Timer.After(0.1, function()
-        res.UpdateBarValue(POWER_TYPES.Essence)
+        if evokerTrackingEnabled then res.UpdateBarValue(POWER_TYPES.Essence) end
     end)
 end
 
 function res.DisableEvokerTracking()
-    res.UnregisterResEvent("SPELL_ACTIVATION_OVERLAY_SHOW")
-    res.UnregisterResEvent("SPELL_ACTIVATION_OVERLAY_HIDE")
-    availableEssenceBursts = 0
+    evokerTrackingEnabled = false
+    table_wipe(activeEssenceOverlays)
     essencePrevPartial = 0
     essencePrevPower = 0
     UpdateEssenceBurstGlow(CDM.resourceBars[POWER_TYPES.Essence])
@@ -1490,7 +1663,7 @@ do
 
     local function OnDivinePurposeOverlayHide(event, spellID)
         if paladinTrackingEnabled and (spellID == nil or (IsSafeNumber(spellID) and DIVINE_PURPOSE_OVERLAY_SPELL_IDS[spellID])) then
-            -- Match Essence Burst's delay while the overlay animates out.
+            -- Wait for the overlay to finish animating out.
             C_Timer.After(0.2, RefreshDivinePurposeState)
         end
     end
