@@ -1,6 +1,6 @@
 ## Interface: 120007, 120100, 120105, 120200
 ## Title: |cFFFFD100CDM|r Options
-## IconTexture: Interface/AddOns/CDM/Media/Textures/lighticon
+## IconTexture: Interface/AddOns/CDM/Media/Textures/AddonIcon
 ## Notes: Cooldown Manager Options 
 ## Author: Citrongroda
 ## Version: 1.20

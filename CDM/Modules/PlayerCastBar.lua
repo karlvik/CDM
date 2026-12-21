@@ -8,7 +8,7 @@ local Snap = Pixel.Snap
 
 local LSM = LibStub and LibStub("LibSharedMedia-3.0", true)
 
-local CASTBAR_BG_TEXTURE = "Interface\\AddOns\\CDM\\Media\\Textures\\blizzcastback"
+local CASTBAR_BG_TEXTURE = "Interface\\AddOns\\CDM\\Media\\Textures\\CastBarBackground"
 local ATLAS_CAST = [[UI-CastingBar-Filling-Standard]]
 local ATLAS_CHANNEL = [[UI-CastingBar-Filling-Channel]]
 local ATLAS_NONBREAKABLE = [[UI-CastingBar-Uninterruptable]]

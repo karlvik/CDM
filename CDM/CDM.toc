@@ -1,5 +1,5 @@
 ## Title: |cFFFFD100CDM|r
-## IconTexture: Interface/AddOns/CDM/Media/Textures/lighticon
+## IconTexture: Interface/AddOns/CDM/Media/Textures/AddonIcon
 ## Notes: Cooldown Manager
 ## Author: Citrongroda
 ## Version: 1.20

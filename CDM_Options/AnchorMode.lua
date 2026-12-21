@@ -72,7 +72,7 @@ local GLOW_LINE_THICKNESS = 1
 local GLOW_LINE_SPACING = 50 -- distance between line starts
 local GLOW_SPEED = 60 -- pixels per second, clockwise
 local gridCenterX, gridCenterY = 0, 0
-local ARROW_TEXTURE = "Interface\\AddOns\\CDM\\Media\\Textures\\collapse"
+local ARROW_TEXTURE = "Interface\\AddOns\\CDM\\Media\\Textures\\CollapseArrow"
 
 local grid = CreateFrame("Frame", "CDM_AnchorGrid", UIParent)
 grid:SetAllPoints(UIParent)

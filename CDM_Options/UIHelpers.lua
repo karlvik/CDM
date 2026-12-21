@@ -218,7 +218,7 @@ local function StyleMenuElement(frame, description)
         end
     end
     if frame.arrow then
-        frame.arrow:SetTexture("Interface\\AddOns\\CDM\\Media\\Textures\\collapse")
+        frame.arrow:SetTexture("Interface\\AddOns\\CDM\\Media\\Textures\\CollapseArrow")
         frame.arrow:SetRotation(-math.pi / 2)
         frame.arrow:SetSize(10, 10)
         frame.arrow:ClearAllPoints()
@@ -272,7 +272,7 @@ function UI.CreateViewerSelector(parent, getView)
         local size = math.max(2, math.floor(width * 0.5 / 2) * 2)
         arrow:SetSize(size, size)
     end)
-    arrow:SetTexture("Interface\\AddOns\\CDM\\Media\\Textures\\sliderarrow")
+    arrow:SetTexture("Interface\\AddOns\\CDM\\Media\\Textures\\RightArrow")
     arrow:SetVertexColor(1, 0.82, 0, 1)
     local function Closed() arrow:SetTexCoord(0, 1, 0, 1) end
     dropdown:RegisterCallback(DropdownButtonMixin.Event.OnMenuOpen, function()
@@ -366,7 +366,7 @@ local function StyleSliderWithSteppers(control)
         slider.Thumb:SetVertexColor(c, c, c, 1)
     end
 
-    -- sliderarrow.tga points right; the back stepper mirrors it.
+    -- RightArrow.tga points right; the back stepper mirrors it.
     for _, info in ipairs({ { control.Back, true }, { control.Forward, false } }) do
         local button, mirrored = info[1], info[2]
         for _, region in ipairs({ button:GetRegions() }) do region:Hide() end
@@ -380,7 +380,7 @@ local function StyleSliderWithSteppers(control)
         end
 
         local arrow = button:CreateTexture(nil, "OVERLAY")
-        arrow:SetTexture("Interface\\AddOns\\CDM\\Media\\Textures\\sliderarrow")
+        arrow:SetTexture("Interface\\AddOns\\CDM\\Media\\Textures\\RightArrow")
         arrow:SetSize(16, 16)
         arrow:SetPoint("CENTER")
         if mirrored then arrow:SetTexCoord(1, 0, 0, 1) end
@@ -458,7 +458,7 @@ function UI.ApplyCrossIcon(button)
     local icon = button:CreateTexture(nil, "ARTWORK")
     icon:SetPoint("CENTER")
     icon:SetSize(24, 24)
-    icon:SetTexture("Interface\\AddOns\\CDM\\Media\\Textures\\cross-small-white")
+    icon:SetTexture("Interface\\AddOns\\CDM\\Media\\Textures\\CloseIcon")
     icon:SetVertexColor(1, 0.267, 0.267, 1)
     return icon
 end

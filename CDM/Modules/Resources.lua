@@ -1109,8 +1109,8 @@ local function RefreshPipSeparators(bar, borderColor)
     HideBarPipSeparators(bar, activeSeps + 1)
 end
 
-local UNIFIED_HSEPARATOR_TEXTURE = "Interface\\AddOns\\CDM\\Media\\Textures\\Separator"
-local UNIFIED_VSEPARATOR_TEXTURE = "Interface\\AddOns\\CDM\\Media\\Textures\\vSeparator"
+local UNIFIED_HSEPARATOR_TEXTURE = "Interface\\AddOns\\CDM\\Media\\Textures\\HorizontalSeparator"
+local UNIFIED_VSEPARATOR_TEXTURE = "Interface\\AddOns\\CDM\\Media\\Textures\\VerticalSeparator"
 local UNIFIED_HSEPARATOR_HEIGHT = 16
 local UNIFIED_VSEPARATOR_WIDTH = 16
 local UNIFIED_VSEPARATOR_HEIGHT = 10

@@ -379,7 +379,7 @@ function Search.CreateHeaderControl(header, anchorBtn)
     local icon = button:CreateTexture(nil, "ARTWORK")
     icon:SetSize(24, 24)
     icon:SetPoint("CENTER")
-    icon:SetTexture("Interface\\AddOns\\CDM\\Media\\Textures\\magglas_header.png")
+    icon:SetTexture("Interface\\AddOns\\CDM\\Media\\Textures\\HeaderSearch.png")
 
     local box = UI.CreateEditBox(header, "CDM_Font12", true)
     box:Hide()

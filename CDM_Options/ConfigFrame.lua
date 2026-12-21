@@ -251,7 +251,7 @@ local function CreateConfigFrame()
         local icon = button:CreateTexture(nil, "ARTWORK")
         icon:SetSize(iconSize, iconSize)
         icon:SetPoint("CENTER")
-        icon:SetTexture("Interface\\AddOns\\" .. ADDON_NAME .. "\\Media\\Textures\\" .. textureName .. "_header.png")
+        icon:SetTexture("Interface\\AddOns\\" .. ADDON_NAME .. "\\Media\\Textures\\" .. textureName .. ".png")
         icon:SetVertexColor(0.988, 0.804, 0.004, 1)
         button:HookScript("OnEnter", function()
             icon:SetVertexColor(1, 0.94, 0.25, 1)
@@ -269,7 +269,7 @@ local function CreateConfigFrame()
         return button
     end
 
-    local cdmBtn = CreateHeaderIconButton("wrench2", 28)
+    local cdmBtn = CreateHeaderIconButton("HeaderWrench", 28)
     cdmBtn:SetScript("OnClick", function()
         if not CooldownViewerSettings then return end
         if CooldownViewerSettings:IsVisible() then
@@ -279,7 +279,7 @@ local function CreateConfigFrame()
         end
     end)
 
-    local editModeBtn = CreateHeaderIconButton("eye2", 26)
+    local editModeBtn = CreateHeaderIconButton("HeaderEye", 26)
     editModeBtn:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
         GameTooltip:SetText(L["Edit Mode Settings"])
@@ -296,12 +296,12 @@ local function CreateConfigFrame()
         editModeOverlay:Show()
     end)
 
-    local anchorBtn = CreateHeaderIconButton("anchor2", 24)
+    local anchorBtn = CreateHeaderIconButton("HeaderAnchor", 24)
     local close = ConfigFrame.CloseButton
     close:ClearAllPoints()
     close:SetSize(26, 32)
     close.icon:SetSize(32, 32)
-    close.icon:SetTexture("Interface\\AddOns\\CDM\\Media\\Textures\\cross-small-white_header.png")
+    close.icon:SetTexture("Interface\\AddOns\\CDM\\Media\\Textures\\HeaderClose.png")
     close:SetPoint("RIGHT", titleContainer, "RIGHT", -5, 0)
     editModeBtn:SetPoint("RIGHT", close, "LEFT")
     cdmBtn:SetPoint("RIGHT", editModeBtn, "LEFT")
@@ -361,24 +361,31 @@ local function CreateConfigFrame()
     versionText:SetPoint("BOTTOMRIGHT", sidebarFill, "BOTTOMRIGHT", -10, 8)
 
     local cornerLogo = Sidebar:CreateTexture(nil, "BACKGROUND", nil, 4)
-    cornerLogo:SetTexture("Interface\\AddOns\\CDM\\Media\\Textures\\cdmtranspback.png")
+    cornerLogo:SetTexture("Interface\\AddOns\\CDM\\Media\\Textures\\SidebarLogo.png")
     cornerLogo:SetPoint("BOTTOMLEFT", sidebarFill, "BOTTOMLEFT", 1, 1)
     cornerLogo:SetSize(174, 116)
     cornerLogo:SetDesaturated(true)
     cornerLogo:SetAlpha(0.25)
 
-    local function CreateDots(parent, opacity)
+    local function CreateDots(parent, name, opacity)
         local dots = parent:CreateTexture(nil, "BACKGROUND", nil, 3)
-        dots:SetTexture("Interface\\AddOns\\CDM\\Media\\Textures\\halftone.png", "REPEAT", "CLAMP")
+        dots:SetTexture("Interface\\AddOns\\" .. ADDON_NAME .. "\\Media\\Textures\\" .. name .. ".png", "REPEAT", "CLAMP")
         dots:SetSnapToPixelGrid(false)
         dots:SetTexelSnappingBias(0)
         dots:SetVertexColor(0.50, 0.50, 0.54, opacity)
         return dots
     end
 
-    local iconDots = CreateDots(titleContainer, 0.14)
-    local accent = CDM_C.GOLD
-    iconDots:SetVertexColor(accent.r, accent.g, accent.b, 0.14)
+    local titleLogo = titleContainer:CreateTexture(nil, "OVERLAY")
+    titleLogo:SetTexture("Interface\\AddOns\\" .. ADDON_NAME .. "\\Media\\Textures\\HeaderLogo.png")
+    titleLogo:SetSize(90, 35)
+    titleLogo:SetPoint("LEFT", titleContainer, "LEFT", 4, 0)
+
+    -- Depth containing 90% of the PNG's alpha, measured from the dense edge.
+    local topScale = 288 / 754
+    local bottomScale = 108 / 754
+
+    local iconDots = CreateDots(titleContainer, "HeaderDots", 0.14)
     iconDots:SetPoint("TOPRIGHT", -1, -1)
     iconDots:SetPoint("BOTTOMRIGHT", -1, 0)
 
@@ -394,23 +401,27 @@ local function CreateConfigFrame()
     titleContainer:HookScript("OnSizeChanged", LayoutHeaderDots)
     titleContainer:HookScript("OnShow", LayoutHeaderDots)
 
-    local titleLogo = titleContainer:CreateTexture(nil, "OVERLAY")
-    titleLogo:SetTexture("Interface\\AddOns\\" .. ADDON_NAME .. "\\Media\\Textures\\cdmlightning_header.png")
-    titleLogo:SetSize(90, 35)
-    titleLogo:SetPoint("LEFT", titleContainer, "LEFT", 4, 0)
+    local sidebarDots = CreateDots(Sidebar, "SidebarDots", 0.10)
+    sidebarDots:SetPoint("TOPLEFT", sidebarFill, "TOPLEFT", 1, -1)
+    sidebarDots:SetPoint("TOPRIGHT", sidebarFill, "TOPRIGHT", -1, -1)
 
-    local bottomDots = CreateDots(Sidebar, 0.11)
+    local bottomDots = CreateDots(Sidebar, "SidebarDots", 0.10)
     bottomDots:SetPoint("BOTTOMLEFT", sidebarFill, "BOTTOMLEFT", 1, 1)
     bottomDots:SetPoint("BOTTOMRIGHT", sidebarFill, "BOTTOMRIGHT", -1, 1)
 
-    -- Keep the dots at native pixel size and crop the empty top of the PNG.
-    local function LayoutSidebarDots()
-        local pixel = CDM.Pixel.GetSize() * UIParent:GetEffectiveScale() / Sidebar:GetEffectiveScale()
+    local function LayoutSidebarFade(texture, pixel, fromBottom)
         local width = (Sidebar:GetWidth() + SIDEBAR_PADDING - 2) / pixel
         local height = math.min(1024, (Sidebar:GetHeight() - 2) / pixel)
         if width <= 0 or height <= 0 then return end
-        bottomDots:SetHeight(height * pixel)
-        bottomDots:SetTexCoord(0, width / 128, 1 - height / 1024, 1)
+        texture:SetHeight(height * pixel)
+        local v = height / 1024
+        texture:SetTexCoord(width / 128, 0, fromBottom and v or 0, fromBottom and 0 or v)
+    end
+
+    local function LayoutSidebarDots()
+        local pixel = CDM.Pixel.GetSize() * UIParent:GetEffectiveScale() / Sidebar:GetEffectiveScale()
+        LayoutSidebarFade(sidebarDots, pixel * topScale, false)
+        LayoutSidebarFade(bottomDots, pixel * bottomScale, true)
     end
     Sidebar:HookScript("OnSizeChanged", LayoutSidebarDots)
     Sidebar:HookScript("OnShow", LayoutSidebarDots)
@@ -447,7 +458,7 @@ local function CreateConfigFrame()
         btn.Selection = btn:CreateTexture(nil, "ARTWORK")
         btn.Selection:SetPoint("TOPLEFT", btn, "TOPLEFT", btn:GetWidth() * 0.40, 0)
         btn.Selection:SetPoint("BOTTOMRIGHT", btn, "BOTTOMRIGHT")
-        btn.Selection:SetTexture("Interface\\AddOns\\CDM\\Media\\Textures\\gradient.tga")
+        btn.Selection:SetTexture("Interface\\AddOns\\CDM\\Media\\Textures\\SidebarSelectionGradient.tga")
         btn.Selection:SetTexCoord(0, 1, 1, 1, 0, 0, 1, 0)
         btn.Selection:SetVertexColor(CDM_C.GOLD.r, CDM_C.GOLD.g, CDM_C.GOLD.b, 0.15)
 
