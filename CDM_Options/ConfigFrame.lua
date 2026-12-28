@@ -208,7 +208,9 @@ local function CreateConfigFrame()
     ConfigFrame:SetScript("OnKeyDown", function(self, key)
         if key == "ESCAPE" then
             self:SetPropagateKeyboardInput(false)
-            if not ns.SettingsSearch.Close() then self:Hide() end
+            if ns.SettingsSearch.Close() then return end
+            if ns.CloseBuffBarPicker and ns.CloseBuffBarPicker() then return end
+            self:Hide()
         else
             self:SetPropagateKeyboardInput(true)
         end
@@ -391,21 +393,23 @@ local function CreateConfigFrame()
     -- Depth containing 90% of the PNG's alpha, measured from the dense edge.
     local sidebarDotScale = 288 / 754
 
-    local iconDots = CreateDots(titleContainer, "HeaderDots", 0.14)
-    iconDots:SetPoint("TOPRIGHT", -1, -1)
-    iconDots:SetPoint("BOTTOMRIGHT", -1, 0)
+    local headerBoltScale = 0.7
+    local headerBolts = CreateDots(titleContainer, "HeaderBolts", 0.14)
+    headerBolts:SetPoint("TOPRIGHT", -1, -1)
+    headerBolts:SetPoint("BOTTOMRIGHT", -1, 0)
 
-    local function LayoutHeaderDots()
+    local function LayoutHeaderBolts()
         local pixel = CDM.Pixel.GetSize(titleContainer)
-        local width = math.min(1024, (titleContainer:GetWidth() - 2) / pixel)
+        local textureWidth = 1024 * headerBoltScale
+        local width = math.min(textureWidth, (titleContainer:GetWidth() - 2) / pixel)
         local height = (titleContainer:GetHeight() - 1) / pixel
         if width <= 0 or height <= 0 then return end
-        iconDots:SetWidth(width * pixel)
-        local u, v = height / 128, 1 - width / 1024
-        iconDots:SetTexCoord(0, v, u, v, 0, 1, u, 1)
+        headerBolts:SetWidth(width * pixel)
+        local u, v = height / (128 * headerBoltScale), 1 - width / textureWidth
+        headerBolts:SetTexCoord(0, v, u, v, 0, 1, u, 1)
     end
-    titleContainer:HookScript("OnSizeChanged", LayoutHeaderDots)
-    titleContainer:HookScript("OnShow", LayoutHeaderDots)
+    titleContainer:HookScript("OnSizeChanged", LayoutHeaderBolts)
+    titleContainer:HookScript("OnShow", LayoutHeaderBolts)
 
     local sidebarDots = CreateDots(Sidebar, "SidebarDots", 0.10)
     sidebarDots:SetPoint("TOPLEFT", sidebarFill, "TOPLEFT", 1, -1)

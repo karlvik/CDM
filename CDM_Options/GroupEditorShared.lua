@@ -656,6 +656,10 @@ local function CreateHeaderChevron(frame)
 end
 
 Shared.GROUP_ROW_W = GROUP_ROW_W
+Shared.CreateHeaderChevron = CreateHeaderChevron
+Shared.CreateSelectionBackground = CreateSelectionBackground
+Shared.SPELL_ICON_SIZE = SPELL_ICON_SIZE
+Shared.SPELL_ROW_PAD = SPELL_ROW_PAD
 Shared.GROUP_HEADER_H = HEADER_GROUP_H
 Shared.GROUP_GAP = 8
 Shared.SPELL_ROW_H = SPELL_ROW_H

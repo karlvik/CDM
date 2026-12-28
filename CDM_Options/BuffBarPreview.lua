@@ -84,9 +84,12 @@ function ns.CreateBuffBarPreview(parent, compact)
 
     function preview:Refresh()
         if not bar then return end
-        local width = (CDM.CalculateEssentialRow1Width and CDM.CalculateEssentialRow1Width()) or 200
+        local width = bar.width or 0
+        if width == 0 then
+            width = (CDM.CalculateEssentialRow1Width and CDM.CalculateEssentialRow1Width()) or 200
+        end
         width = math.min(math.max(60, width), math.max(60, self:GetWidth() - 20))
-        local height = 20
+        local height = bar.height or 20
         wrap:SetScale(1)
         wrap:SetSize(width, height)
         icon:SetTexture((bar.spellID and GetSpellTexture(bar.spellID)) or 134400)
@@ -107,7 +110,8 @@ function ns.CreateBuffBarPreview(parent, compact)
             fill:SetPoint("LEFT", icon, "RIGHT", bar.iconGap, 0)
             fillWidth = width - height - bar.iconGap
         end
-        fill:SetSize(math.max(1, fillWidth), height)
+        fillWidth = math.max(1, fillWidth)
+        fill:SetSize(fillWidth, height)
         StyleBorder(barBorder, fill, bar.hideBorder ~= true)
         StyleBorder(iconBorder, icon, bar.hideBorder ~= true and bar.iconPosition ~= "HIDDEN")
         local texture = LSM:Fetch("statusbar", bar.texture) or C.TEX_WHITE8X8

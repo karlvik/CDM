@@ -495,11 +495,13 @@ function UI.ApplyCrossIcon(button)
     return icon
 end
 
-function UI.CreateViewerAddButton(parent)
+function UI.CreateViewerAddButton(parent, borderless)
     local button = CreateFrame("Button", nil, parent)
-    local background, borders = CreateControlSurface(button)
-    background:SetColorTexture(0.75, 0.75, 0.75, 0.07)
-    SetControlBorder(borders, 0.75, 0.75, 0.75, 0.32)
+    if not borderless then
+        local background, borders = CreateControlSurface(button)
+        background:SetColorTexture(0.75, 0.75, 0.75, 0.07)
+        SetControlBorder(borders, 0.75, 0.75, 0.75, 0.32)
+    end
 
     -- Keep both strokes aligned to the same pixel grid at small icon sizes.
     local horizontal = button:CreateTexture(nil, "OVERLAY")

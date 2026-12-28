@@ -915,7 +915,7 @@ local castBarEvents = {
     "UNIT_SPELLCAST_EMPOWER_UPDATE",
 }
 
-local hookedPlayerBar, hiddenAlpha, pendingVisibility
+local hookedPlayerBar, suppressed, pendingVisibility
 
 local function EnableCastBar(frame)
     for _, event in ipairs(castBarEvents) do
@@ -948,22 +948,25 @@ local function DisableCastBar(frame)
     end
 end
 
--- Keep Blizzard's events intact so switching profiles can restore the bar.
+-- Blizzard's interrupt fade animates alpha directly, bypassing SetAlpha hooks.
+-- Hide the frame while leaving its cast events and overlay preferences intact.
 local function SyncBlizzardBar(bar)
+    local hide = CfgVal("hideBlizzardCastBar", true)
+    if not hide and not suppressed then
+        pendingVisibility = nil
+        return
+    end
     if InCombatLockdown() and bar:IsProtected() then
         pendingVisibility = true
         return
     end
     pendingVisibility = nil
-    if CfgVal("hideBlizzardCastBar", true) then
-        if hiddenAlpha == nil then
-            local alpha = bar:GetAlpha()
-            hiddenAlpha = IsSafeNumber(alpha) and alpha or 1
-        end
-        bar:SetAlpha(0)
-    elseif hiddenAlpha ~= nil then
-        bar:SetAlpha(hiddenAlpha)
-        hiddenAlpha = nil
+    if hide then
+        suppressed = true
+        bar:Hide()
+    else
+        suppressed = nil
+        bar:UpdateIsShown()
     end
 end
 
@@ -974,15 +977,9 @@ function CDM:DisableBlizzardPlayerCastBar()
         if InCombatLockdown() then pendingVisibility = true; return false end
         hookedPlayerBar = bar
         bar:HookScript("OnShow", SyncBlizzardBar)
-        -- The native fade can reset alpha after OnShow.
-        hooksecurefunc(bar, "SetAlpha", function(self, alpha)
-            if hiddenAlpha and IsSafeNumber(alpha) and alpha > 0 and CfgVal("hideBlizzardCastBar", true) then
-                SyncBlizzardBar(self)
-            end
-        end)
     end
     SyncBlizzardBar(bar)
-    return hiddenAlpha ~= nil
+    return suppressed == true
 end
 
 CDM:RegisterCombatStateHandler(function(combat)

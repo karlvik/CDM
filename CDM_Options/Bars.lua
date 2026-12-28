@@ -15,18 +15,13 @@ local DestroyFrame = Shared.DestroyFrame
 
 local PAGE_INSET = 12
 local TOOLBAR_TOP = -12
-local BROWSER_MAX_H = 172
-local GROUP_TITLE_H = 22
-local GROUP_GAP = 10
-local ICON_SIZE = 32
-local ICON_GAP = 2
-local STRIP_PAD = 5
+local ROW_H = 30
 
--- Two columns must fit a tab page minus the scroll bar (~635px usable).
-local COL_GAP = 20
-local COL_W = 300
-local SLIDER_LABEL_W = 116
-local SLIDER_W = 170
+local LIST_W = 208
+local CONTENT_X = LIST_W + 16
+local SLIDER_LABEL_W = 150
+local SLIDER_W = 224
+local COL_W = SLIDER_LABEL_W + 4 + SLIDER_W
 
 local function SaveAndRefresh()
     if CDM.InvalidateBuffBarEntries then CDM.InvalidateBuffBarEntries() end
@@ -69,6 +64,22 @@ local GROW_OPTIONS = {
     { value = "UP", label = L["Up"] },
 }
 
+local function Action(parent, text, width, onClick, primary)
+    local button = UI.CreateTextButton(parent, primary and CDM_C.GOLD or nil)
+    button:SetSize(width, 24)
+    button:SetText(text)
+    button:SetScript("OnClick", onClick)
+    return button
+end
+
+local function Label(parent, text, font)
+    local label = parent:CreateFontString(nil, "OVERLAY", font or "CDM_Font14")
+    label:SetJustifyH("LEFT")
+    label:SetWordWrap(false)
+    label:SetText(text)
+    return label
+end
+
 local function CreateBarsTab(page)
     local si = GetSpecialization()
     local currentSpecID = si and GetSpecializationInfo(si) or nil
@@ -88,42 +99,19 @@ local function CreateBarsTab(page)
     local RefreshAll
     local ShowBarSettings
     local ShowGroupSettings
-    local ShowAddBarPopup
-    local ShowBarMenu
-    local renameActiveGroupIndex = nil
-    local renameActiveEditBox = nil
+    local ShowPicker
+    local collapsed = setmetatable({}, { __mode = "k" })
+    local copiedStyle
+    local FinishNaming, picker, addBar
+    local function ClosePicker()
+        if not picker or not picker:IsShown() then return false end
+        picker:Hide()
+        return true
+    end
+    ns.CloseBuffBarPicker = ClosePicker
 
-    -- Writes a pending rename back and tears the box down. Safe to call at any
-    -- time, including from inside the box's own handlers -- it clears the
-    -- state before touching the widget, so re-entry is a no-op.
-    local function CommitPendingRename(apply)
-        local box, index = renameActiveEditBox, renameActiveGroupIndex
-        -- No box yet means a rename was just requested and BuildBrowser has not
-        -- created its widget: leave renameActiveGroupIndex alone so the next
-        -- pass can open it.
-        if not box then
-            if apply == false then renameActiveGroupIndex = nil end
-            return
-        end
-        renameActiveEditBox = nil
-        renameActiveGroupIndex = nil
-
-        box:SetScript("OnEditFocusLost", nil)
-        box:SetScript("OnEnterPressed", nil)
-        box:SetScript("OnEscapePressed", nil)
-        box:ClearFocus()
-        box:Hide()
-        box:GetParent().title:Show()
-
-        if apply == false or not index then return end
-        local groups = M.GetGroups(currentSpecID)
-        local gd = groups and groups[index]
-        local newName = box:GetText():match("^%s*(.-)%s*$")
-        if gd and newName and newName ~= "" and newName ~= gd.name then
-            gd.name = newName
-            box:GetParent().title:SetText(newName)
-            SaveAndRefresh()
-        end
+    local function BarName(bar)
+        return bar.name or (bar.spellID and GetSpellName(bar.spellID)) or L["Unknown"]
     end
 
     local function EnsureGroups()
@@ -136,21 +124,54 @@ local function CreateBarsTab(page)
     end
     local function GetGroups() return M.GetGroups(currentSpecID) end
 
-    local function RefreshBrowserIfNeeded()
-        if RefreshAll then RefreshAll() end
+    local function SelectBar(bar, index)
+        FinishNaming(false)
+        ClosePicker()
+        collapsed[GetGroups()[index]] = nil
+        selectedBar, selectedBarGroupIndex = bar, index
+        selectedGroupIndex, browserGroupIndex = nil, index
+        RefreshAll()
+        ShowBarSettings(bar, index)
     end
 
-    -- Drag/drop keeps the bar table as its payload,
-    -- so identity survives the move and per-bar settings travel with it.
-    local RegisterDropTarget, ClearDropTargets, StartDrag, EndDrag, CancelDrag
-    do
-        local dragState = { active = false, bar = nil, dragFrame = nil }
-        local dropTargets = {}
-        local dragFrameCache
+    local function MoveBar(bar, index, slot)
+        local group = GetGroups()[index]
+        if not group then return end
+        if slot then
+            local bars = group.bars
+            local removed, source, old = M.RemoveBar(bar, currentSpecID)
+            if not removed then return end
+            -- Slot is measured before lifting the source row.
+            if source == group and old < slot then slot = slot - 1 end
+            table.insert(bars, slot, bar)
+        elseif not M.MoveBar(bar, index, currentSpecID) then
+            return
+        end
+        SaveAndRefresh()
+        SelectBar(bar, index)
+    end
 
-        local function HideHighlights()
-            for _, target in ipairs(dropTargets) do
-                if target.frame.highlight then target.frame.highlight:Hide() end
+    local StartDrag, EndDrag, CancelDrag
+    local rows = {}
+    local groupScroll
+    do
+        local dragged, dragFrameCache, marked
+
+        local function MarkTarget()
+            if marked then marked.line:Hide(); marked = nil end
+            if not groupScroll:IsMouseOver() then return end
+            for _, row in ipairs(rows) do
+                if row:IsVisible() and row:IsMouseOver() then
+                    marked = row
+                    local above = row.slot and select(2, GetCursorPosition()) / row:GetEffectiveScale()
+                        > select(2, row:GetCenter())
+                    local edge = above and "TOP" or "BOTTOM"
+                    row.line:ClearAllPoints()
+                    row.line:SetPoint(edge .. "LEFT", 0, 0)
+                    row.line:SetPoint(edge .. "RIGHT", 0, 0)
+                    row.line:Show()
+                    return row.index, row.slot and (above and row.slot or row.slot + 1)
+                end
             end
         end
 
@@ -174,131 +195,80 @@ local function CreateBarsTab(page)
             return dragFrameCache
         end
 
-        RegisterDropTarget = function(frame, groupIndex, viewport)
-            dropTargets[#dropTargets + 1] = { frame = frame, groupIndex = groupIndex, viewport = viewport }
-        end
-        ClearDropTargets = function() table.wipe(dropTargets) end
-
-        local function IsOverTarget(target)
-            return target.frame:IsVisible() and target.frame:IsMouseOver()
-                and (not target.viewport or target.viewport:IsMouseOver())
-        end
-
         StartDrag = function(bar)
-            if dragState.active then return end
-            dragState.active = true
-            dragState.bar = bar
+            if dragged then return end
+            dragged = bar
             local df = GetOrCreateDragFrame(bar)
-            dragState.dragFrame = df
-            df:Show()
-            local cachedScale = UIParent:GetEffectiveScale()
-            df:SetScript("OnUpdate", function()
+            df:SetScript("OnUpdate", function(self, elapsed)
                 local x, y = GetCursorPosition()
-                df:ClearAllPoints()
-                df:SetPoint("CENTER", UIParent, "BOTTOMLEFT", x / cachedScale, y / cachedScale)
-                for _, target in ipairs(dropTargets) do
-                    if target.frame.highlight then
-                        target.frame.highlight:SetShown(IsOverTarget(target))
+                local scale = UIParent:GetEffectiveScale()
+                self:ClearAllPoints()
+                self:SetPoint("CENTER", UIParent, "BOTTOMLEFT", x / scale, y / scale)
+                if groupScroll:IsMouseOver() then
+                    local cursor = y / groupScroll:GetEffectiveScale()
+                    local direction = cursor > groupScroll:GetTop() - 12 and -1
+                        or cursor < groupScroll:GetBottom() + 12 and 1 or 0
+                    if direction ~= 0 then
+                        local offset = groupScroll:GetVerticalScroll() + direction * elapsed * 210
+                        groupScroll:SetVerticalScroll(math.max(0, math.min(groupScroll:GetVerticalScrollRange(), offset)))
                     end
                 end
+                MarkTarget()
             end)
-        end
-
-        EndDrag = function()
-            if not dragState.active then return end
-            local bar = dragState.bar
-            if dragState.dragFrame then
-                dragState.dragFrame:SetScript("OnUpdate", nil)
-                dragState.dragFrame:Hide()
-                dragState.dragFrame = nil
-            end
-
-            local targetGroupIndex, hit = nil, false
-            for _, target in ipairs(dropTargets) do
-                if IsOverTarget(target) then
-                    targetGroupIndex = target.groupIndex
-                    hit = true
-                    break
-                end
-            end
-            HideHighlights()
-            dragState.active = false
-            dragState.bar = nil
-
-            if not hit or not bar then return end
-            CommitPendingRename(true)
-            if M.MoveBar(bar, targetGroupIndex, currentSpecID) then
-                selectedBar, selectedBarGroupIndex = bar, targetGroupIndex
-                selectedGroupIndex = nil
-                browserGroupIndex = targetGroupIndex
-                SaveAndRefresh()
-                RefreshBrowserIfNeeded()
-                ShowBarSettings(bar, targetGroupIndex)
-            end
+            df:Show()
         end
 
         CancelDrag = function()
-            if not dragState.active then return end
-            if dragState.dragFrame then
-                dragState.dragFrame:SetScript("OnUpdate", nil)
-                dragState.dragFrame:Hide()
-                dragState.dragFrame = nil
-            end
-            HideHighlights()
-            dragState.active = false
-            dragState.bar = nil
+            if not dragged then return end
+            dragFrameCache:SetScript("OnUpdate", nil)
+            dragFrameCache:Hide()
+            if marked then marked.line:Hide(); marked = nil end
+            dragged = nil
+        end
+
+        EndDrag = function()
+            if not dragged then return end
+            local index, slot = MarkTarget()
+            local bar = dragged
+            CancelDrag()
+            if index then MoveBar(bar, index, slot) end
         end
     end
 
     -- Toolbar
 
     local buttonRow = CreateFrame("Frame", nil, page)
-    buttonRow:SetPoint("TOPLEFT", PAGE_INSET, TOOLBAR_TOP)
+    buttonRow:SetPoint("TOPLEFT", 0, TOOLBAR_TOP)
     buttonRow:SetPoint("TOPRIGHT", page, "TOPRIGHT", -PAGE_INSET, TOOLBAR_TOP)
     buttonRow:SetHeight(24)
+    UI.CreatePagePanels(page, buttonRow, PAGE_INSET, TOOLBAR_TOP, LIST_W)
+
+    local editTools = CreateFrame("Frame", nil, buttonRow)
+    editTools:SetAllPoints()
+    local title = Label(editTools, "", "CDM_Font18")
+    title:SetPoint("LEFT", CONTENT_X, 0)
+    title:SetPoint("RIGHT")
+    title:SetTextColor(CDM_C.GOLD.r, CDM_C.GOLD.g, CDM_C.GOLD.b)
 
     local browserFrame = CreateFrame("Frame", nil, page)
-    browserFrame:SetPoint("TOPLEFT", buttonRow, "BOTTOMLEFT", 0, -8)
-    browserFrame:SetPoint("TOPRIGHT", buttonRow, "BOTTOMRIGHT", 0, -8)
-    browserFrame:SetHeight(ICON_SIZE + GROUP_TITLE_H + STRIP_PAD * 2)
+    browserFrame:SetPoint("TOPLEFT", page, "TOPLEFT", 0, -64)
+    browserFrame:SetPoint("BOTTOMRIGHT", page, "BOTTOMLEFT", LIST_W - 6, 12)
 
-    local groupScroll = CreateFrame("ScrollFrame", nil, browserFrame, "ScrollFrameTemplate")
+    groupScroll = CreateFrame("ScrollFrame", nil, browserFrame, "ScrollFrameTemplate")
     UI.StyleScrollBar(groupScroll)
     UI.AttachCloseMenusOnScroll(groupScroll)
     groupScroll:SetPoint("TOPLEFT")
     groupScroll:SetPoint("BOTTOMRIGHT", -14, 0)
     local groupList = CreateFrame("Frame", nil, groupScroll)
-    groupList:SetSize(640, 1)
+    groupList:SetSize(LIST_W - 24, 1)
     groupScroll:SetScrollChild(groupList)
 
-    local selectionHeader = CreateFrame("Frame", nil, page)
-    selectionHeader:SetPoint("TOPLEFT", browserFrame, "BOTTOMLEFT", 0, -10)
-    selectionHeader:SetPoint("TOPRIGHT", browserFrame, "BOTTOMRIGHT", 0, -10)
-    selectionHeader:SetHeight(80)
-    selectionHeader:Hide()
-
-    local selectionTitle = selectionHeader:CreateFontString(nil, "OVERLAY", "CDM_Font18")
-    selectionTitle:SetPoint("TOPLEFT", 0, -2)
-    selectionTitle:SetPoint("TOPRIGHT", -310, -2)
-    selectionTitle:SetJustifyH("LEFT")
-    selectionTitle:SetWordWrap(false)
-    selectionTitle:SetTextColor(CDM_C.GOLD.r, CDM_C.GOLD.g, CDM_C.GOLD.b, 1)
-
-    local selectionContext = selectionHeader:CreateFontString(nil, "OVERLAY", "CDM_Font12")
-    selectionContext:SetPoint("TOPLEFT", 0, -26)
-    selectionContext:SetPoint("TOPRIGHT", -310, -26)
-    selectionContext:SetJustifyH("LEFT")
-    selectionContext:SetWordWrap(false)
-    UI.SetTextMuted(selectionContext)
-
-    local headerControls
-    local editingBar, editingScroll
-    UI.CreatePagePanels(page, browserFrame, PAGE_INSET, -4)
-
-    -- Settings area fills everything under the strip.
-    local settingsPanel = CreateFrame("Frame", nil, page)
-    settingsPanel:SetPoint("TOPLEFT", browserFrame, "BOTTOMLEFT", 0, -10)
-    settingsPanel:SetPoint("BOTTOMRIGHT", page, "BOTTOMRIGHT", -PAGE_INSET, 16)
+    local editingBar, editingScroll, pinnedTabs
+    local editor = CreateFrame("Frame", nil, page)
+    editor:SetPoint("TOPLEFT", page, "TOPLEFT", CONTENT_X, -58)
+    editor:SetPoint("BOTTOMRIGHT", page, "BOTTOMRIGHT", -PAGE_INSET, 16)
+    local settingsPanel = CreateFrame("Frame", nil, editor)
+    settingsPanel:SetAllPoints()
 
     local settingsPlaceholder = settingsPanel:CreateFontString(nil, "OVERLAY", "CDM_Font14")
     settingsPlaceholder:SetPoint("TOP", 0, -30)
@@ -307,25 +277,22 @@ local function CreateBarsTab(page)
 
     local panelManager = Shared.CreateRightPanelManager(settingsPanel, settingsPlaceholder, DestroyFrame)
     local RegisterPanelDropdown = panelManager.RegisterDropdown
-    local preview = ns.CreateBuffBarPreview(selectionHeader, true)
-    preview:SetPoint("TOPRIGHT", -4, 0)
+    local preview = ns.CreateBuffBarPreview(editor, true)
+    preview:SetPoint("TOPLEFT", 0, 0)
+    preview:SetPoint("TOPRIGHT", -18, 0)
 
     local function LayoutSettingsPanel()
         settingsPanel:ClearAllPoints()
-        settingsPanel:SetPoint("TOPLEFT", browserFrame, "BOTTOMLEFT", 0,
-            selectionHeader:IsShown() and -96 or -16)
-        settingsPanel:SetPoint("BOTTOMRIGHT", page, "BOTTOMRIGHT", -PAGE_INSET, 16)
+        settingsPanel:SetPoint("TOPLEFT", 0, preview:IsShown() and -116 or -12)
+        settingsPanel:SetPoint("BOTTOMRIGHT")
     end
 
-    browserFrame:HookScript("OnSizeChanged", LayoutSettingsPanel)
-
     local function ResetPreview()
+        DestroyFrame(pinnedTabs)
+        pinnedTabs = nil
         editingBar, editingScroll = nil, nil
         preview:SetBar(nil)
         preview:Hide()
-        selectionHeader:Hide()
-        DestroyFrame(headerControls)
-        headerControls = nil
         LayoutSettingsPanel()
     end
 
@@ -344,43 +311,36 @@ local function CreateBarsTab(page)
             UI.CreateDropdown(parent))
     end
 
-    -- Keep sections in fixed columns as threshold rows are added or removed.
-    local function NewColumns(rc)
-        local cols = {
-            { x = 0, y = 0 },
-            { x = COL_W + COL_GAP, y = 0 },
-        }
-        local sections = {}
+    local function NewForm(rc)
+        local cursor = { x = 0, y = 0 }
+        local function DropdownRow(col, text)
+            local label = Label(rc, text)
+            label:SetPoint("TOPLEFT", col.x, col.y - 12)
+            label:SetWidth(SLIDER_LABEL_W)
+            local dd = MakeDropdown(rc)
+            dd:SetSize(SLIDER_W, 28)
+            dd:SetPoint("TOPLEFT", col.x + SLIDER_LABEL_W + 4, col.y - 6)
+            col.y = col.y - 38
+            return dd, label
+        end
 
         return {
-            Section = function(column, build)
-                sections[#sections + 1] = { column = column, build = build }
+            cursor = cursor,
+            Section = function(build)
+                build(cursor)
+                cursor.y = cursor.y - 12
             end,
-            Flush = function()
-                for _, s in ipairs(sections) do
-                    local col = cols[s.column]
-                    s.build(col)
-                    col.y = col.y - 12   -- breathing room between sections
-                end
-                wipe(sections)
-            end,
-            Get = function(i) return cols[i] end,
-            -- Start both columns below a full-width heading.
-            SetTop = function(y)
-                cols[1].y, cols[2].y = y, y
-            end,
-            MaxDepth = function()
-                return math.max(-cols[1].y, -cols[2].y)
-            end,
+            MaxDepth = function() return -cursor.y end,
             Header = function(col, text)
-                local h = rc:CreateFontString(nil, "ARTWORK", "CDM_Font18")
+                if col.y < 0 then col.y = col.y - 8 end
+                local h = rc:CreateFontString(nil, "ARTWORK", "CDM_Font14")
                 h:SetPoint("TOPLEFT", col.x, col.y)
                 h:SetWidth(COL_W)
                 h:SetJustifyH("LEFT")
                 h:SetWordWrap(false)
                 h:SetText(text)
                 h:SetTextColor(CDM_C.GOLD.r, CDM_C.GOLD.g, CDM_C.GOLD.b, 1)
-                col.y = col.y - 30
+                col.y = col.y - 24
             end,
             Label = function(col, text, muted, small)
                 local fs = rc:CreateFontString(nil, "OVERLAY",
@@ -405,26 +365,20 @@ local function CreateBarsTab(page)
                 col.y = col.y - 32
                 return c
             end,
-            Dropdown = function(col, options, getV, setV, defaultText, width)
-                local dd = MakeDropdown(rc)
-                dd:SetWidth(width or 200)
-                dd:SetPoint("TOPLEFT", col.x, col.y)
+            Dropdown = function(col, text, options, getV, setV, defaultText)
+                local dd = DropdownRow(col, text)
                 dd:SetDefaultText(defaultText)
                 UI.SetupValueDropdown(dd, options, getV, function(val)
                     setV(val)
                     dd:SetDefaultText(UI.GetOptionLabel(options, val, val))
                 end)
-                col.y = col.y - 36
                 return dd
             end,
-            PositionDropdown = function(col, getV, setV, defaultText, width)
-                local dd = MakeDropdown(rc)
-                dd:SetWidth(width or 200)
-                dd:SetPoint("TOPLEFT", col.x, col.y)
+            PositionDropdown = function(col, text, getV, setV, defaultText)
+                local dd, label = DropdownRow(col, text)
                 dd:SetDefaultText(defaultText)
                 UI.SetupPositionDropdown(dd, getV, setV)
-                col.y = col.y - 36
-                return dd
+                return dd, label
             end,
             ColorRow = function(col, label, initial, onChange)
                 local fs = rc:CreateFontString(nil, "OVERLAY", "CDM_Font14")
@@ -433,13 +387,14 @@ local function CreateBarsTab(page)
                 fs:SetJustifyH("LEFT")
                 fs:SetText(label)
                 local picker = UI.CreateSimpleColorPicker(rc, initial, onChange, true)
-                picker:SetPoint("TOPLEFT", col.x + 180, col.y + 2)
+                picker:SetPoint("TOPLEFT", col.x + COL_W - 20, col.y + 2)
                 col.y = col.y - 28
                 return picker
             end,
             Gap = function(col, amount)
                 col.y = col.y - (amount or 10)
             end,
+            DropdownRow = DropdownRow,
         }
     end
 
@@ -450,36 +405,42 @@ local function CreateBarsTab(page)
         if not gd then ClearPanel(); return end
 
         local _, rc = CreatePanelContent(400)
-        local C = NewColumns(rc)
+        local C = NewForm(rc)
 
-        local left = C.Get(1)
-        C.Header(left, (gd.name or (L["BAR"] .. groupIndex)) .. "  " .. L["(Group)"])
-        C.Label(left, L["Groups control placement. Each bar keeps its own appearance."], true, true)
-        C.Gap(left, 6)
+        if #(gd.bars or {}) == 0 then
+            local empty = Label(rc, L["No bars in this group yet."], "CDM_Font18")
+            empty:SetPoint("TOPLEFT", 0, -6)
+            local hint = Label(rc, L["Create a timer or stack bar from Blizzard's tracked bars."], "CDM_Font12")
+            hint:SetPoint("TOPLEFT", 0, -32)
+            UI.SetTextMuted(hint)
+            local divider = rc:CreateTexture(nil, "ARTWORK")
+            UI.StyleDivider(divider)
+            divider:SetPoint("TOPLEFT", 0, -56)
+            divider:SetPoint("TOPRIGHT", 0, -56)
+            C.cursor.y = -62
+        end
+        local col = C.cursor
+        C.Header(col, L["Placement"])
 
-        C.Label(left, L["Grow Direction"])
-        C.Dropdown(left, GROW_OPTIONS,
+        C.Dropdown(col, L["Grow Direction"], GROW_OPTIONS,
             function() return gd.grow or "DOWN" end,
             function(val) gd.grow = val; SaveAndRefresh() end,
             UI.GetOptionLabel(GROW_OPTIONS, gd.grow or "DOWN", L["Down"]))
 
-        C.Gap(left, 12)
-        C.Slider(left, L["Spacing"], -1, 50, gd.spacing or 1, function(v)
+        C.Gap(col, 12)
+        C.Slider(col, L["Spacing"], -1, 50, gd.spacing or 1, function(v)
             gd.spacing = UI.RoundToInt(v); SaveAndRefresh()
         end)
 
-        -- Anchor lives in the right column so both stay short.
-        local right = C.Get(2)
-        C.Header(right, L["Anchor"])
+        C.Header(col, L["Anchor"])
 
         local anchorTargets = UI.AnchorTargets.buffBarGroup
 
-        C.Label(right, L["Anchor To"])
         local anchorLabel, anchorDropdown, relLabel, relDropdown
         local xSlider, ySlider
         local UpdateAnchorVisibility
 
-        C.Dropdown(right, anchorTargets,
+        C.Dropdown(col, L["Anchor To"], anchorTargets,
             function() return gd.anchorTarget or "screen" end,
             function(val)
                 local prev = gd.anchorTarget or "screen"
@@ -496,27 +457,25 @@ local function CreateBarsTab(page)
             end,
             UI.GetOptionLabel(anchorTargets, gd.anchorTarget or "screen", L["Screen"]))
 
-        local yAfterTarget = right.y
+        local yAfterTarget = col.y
 
-        anchorLabel = C.Label(right, L["Anchor Point"])
-        anchorDropdown = C.PositionDropdown(right,
+        anchorDropdown, anchorLabel = C.PositionDropdown(col, L["Anchor Point"],
             function() return gd.anchorPoint or "CENTER" end,
             function(val) gd.anchorPoint = val; SaveAndRefresh() end,
             gd.anchorPoint or "CENTER")
 
-        relLabel = C.Label(right, L["Relative Point"])
-        relDropdown = C.PositionDropdown(right,
+        relDropdown, relLabel = C.PositionDropdown(col, L["Relative Point"],
             function() return gd.anchorRelativeTo or "CENTER" end,
             function(val) gd.anchorRelativeTo = val; SaveAndRefresh() end,
             gd.anchorRelativeTo or "CENTER")
 
-        local yAfterConditional = right.y
+        local yAfterConditional = col.y
 
-        C.Gap(right, 12)
-        xSlider = C.Slider(right, L["X Offset"], -840, 840, gd.offsetX or 0, function(v)
+        C.Gap(col, 12)
+        xSlider = C.Slider(col, L["X Offset"], -840, 840, gd.offsetX or 0, function(v)
             gd.offsetX = UI.RoundToInt(v); SaveAndRefresh()
         end)
-        ySlider = C.Slider(right, L["Y Offset"], -470, 470, gd.offsetY or 0, function(v)
+        ySlider = C.Slider(col, L["Y Offset"], -470, 470, gd.offsetY or 0, function(v)
             gd.offsetY = UI.RoundToInt(v); SaveAndRefresh()
         end)
 
@@ -533,10 +492,10 @@ local function CreateBarsTab(page)
             -- Collapse the gap the hidden dropdowns leave behind.
             local sliderY = (isScreen and yAfterTarget or yAfterConditional) - 12
             xSlider:ClearAllPoints()
-            xSlider:SetPoint("TOPLEFT", right.x, sliderY)
+            xSlider:SetPoint("TOPLEFT", col.x, sliderY)
             ySlider:ClearAllPoints()
-            ySlider:SetPoint("TOPLEFT", right.x, sliderY - 46)
-            rc:SetHeight(math.max(C.MaxDepth(), math.abs(sliderY - 92)) + 24)
+            ySlider:SetPoint("TOPLEFT", col.x, sliderY - 46)
+            rc:SetHeight(math.abs(sliderY - 92) + 24)
         end
         UpdateAnchorVisibility()
         if ns.RegisterAnchorPositionUpdater then
@@ -548,7 +507,20 @@ local function CreateBarsTab(page)
         end
     end
 
-    -- Per-bar settings, spread across two columns.
+    local function PasteAppearance(bar)
+        for _, field in ipairs(M.BAR_VISUAL_KEYS) do bar[field.key] = copiedStyle[field.key] end
+        for _, field in ipairs(M.BAR_COLOR_KEYS) do bar[field.key] = M.CopyColor(copiedStyle[field.key]) end
+        bar.hideBorder = copiedStyle.hideBorder
+        bar.showSpark = copiedStyle.showSpark
+        bar.timerDecimals = copiedStyle.timerDecimals
+        if bar.barType == M.TYPE_STACK and copiedStyle.barType == M.TYPE_STACK then
+            bar.tickValues = copiedStyle.tickValues
+            bar.tickWidth = copiedStyle.tickWidth
+            bar.tickColor = M.CopyColor(copiedStyle.tickColor)
+            bar.colorThresholds = CDM:DeepCopy(copiedStyle.colorThresholds)
+        end
+    end
+
     ShowBarSettings = function(bar, groupIndex, scrollOffset)
         if not bar then ClearPanel(); return end
         M.NormalizeBar(bar)
@@ -558,12 +530,6 @@ local function CreateBarsTab(page)
         local scrollFrame, rc = CreatePanelContent(400, reuseContent)
         local contentHeightFloor = reuseContent and rc:GetHeight() or 0
         editingBar, editingScroll = bar, scrollFrame
-        DestroyFrame(headerControls)
-        headerControls = nil
-        selectionTitle:SetText(bar.name or (bar.spellID and GetSpellName(bar.spellID)) or L["Unknown"])
-        local group = groupIndex and GetGroups()[groupIndex]
-        selectionContext:SetText(group and group.name or L["BAR1"])
-        selectionHeader:Show()
         preview:SetBar(bar)
         preview:Show()
         if not reuseContent then LayoutSettingsPanel() end
@@ -578,26 +544,8 @@ local function CreateBarsTab(page)
             Save()
         end
 
-        headerControls = CreateFrame("Frame", nil, selectionHeader)
-        headerControls:SetAllPoints()
-        local typeDropdown = MakeDropdown(headerControls)
-        typeDropdown:SetWidth(170)
-        typeDropdown:SetPoint("TOPLEFT", 0, -46)
-        typeDropdown:SetDefaultText(UI.GetOptionLabel(BAR_TYPE_OPTIONS, bar.barType, L["Timer Bar"]))
-        UI.SetupValueDropdown(typeDropdown, BAR_TYPE_OPTIONS,
-            function() return bar.barType end,
-            function(val)
-                bar.barType = val
-                M.NormalizeBar(bar)
-                Save()
-                RefreshBrowserIfNeeded()
-                ShowBarSettings(bar, groupIndex)
-            end)
-
         local isStack = bar.barType == M.TYPE_STACK
 
-        -- Tab strip: the shared Blizzard-atlas tabs, same as the Cooldowns and
-        -- Text pages, followed by the thin horizontal divider they all use.
         local tabHost = CreateFrame("Frame", nil, rc)
         tabHost:SetPoint("TOPLEFT", 0, 0)
         tabHost:SetPoint("TOPRIGHT", rc, "TOPRIGHT", 0, 0)
@@ -614,33 +562,26 @@ local function CreateBarsTab(page)
             scrollOffset = 0
             contentHeightFloor = 0
         end
-        local subTabs = UI.CreateSubTabBar(tabHost, tabDefs, barSettingsTab)
+        local subTabs = UI.CreateSubTabBar(tabHost, tabDefs, barSettingsTab, nil, false, true)
+        DestroyFrame(pinnedTabs)
+        pinnedTabs = subTabs.barFrame
+        pinnedTabs:SetParent(editor)
+        pinnedTabs:ClearAllPoints()
+        pinnedTabs:SetPoint("TOPLEFT", 0, -68)
+        pinnedTabs:SetPoint("TOPRIGHT", -20, -68)
 
         local tabPages = subTabs.subPages
-
-        local divider = tabHost:CreateTexture(nil, "ARTWORK")
-        UI.StyleDivider(divider)
-        divider:SetPoint("TOPLEFT", subTabs.barFrame, "BOTTOMLEFT", -30, 0)
-        divider:SetPoint("TOPRIGHT", subTabs.barFrame, "BOTTOMRIGHT", 30, 0)
-        local dividerH = divider:GetHeight()
-
-        -- CreateSubTabBar anchors its pages to BOTTOMRIGHT of the host, which
-        -- would stretch them; re-anchor to a fixed top so each page sizes to
-        -- its own content instead.
-        local pagesTop = -(37 + dividerH + 8)
         for _, pg in pairs(tabPages) do
             pg:ClearAllPoints()
-            pg:SetPoint("TOPLEFT", tabHost, "TOPLEFT", 0, pagesTop)
-            pg:SetPoint("TOPRIGHT", tabHost, "TOPRIGHT", 0, pagesTop)
+            pg:SetPoint("TOPLEFT", tabHost, "TOPLEFT", 0, 0)
+            pg:SetPoint("TOPRIGHT", tabHost, "TOPRIGHT", 0, 0)
             pg:SetHeight(1)
         end
 
         local pageHeights = {}
         local ResizeToTab
 
-        -- The helper's own SelectTab handles the atlas swap; wrap it so
-        -- switching also closes any open dropdown (its anchor button is about
-        -- to be hidden) and resizes the scroll child to the new tab.
+        -- Close menus before their anchor disappears and resize the scroll child.
         local function SelectTab(id)
             if id == barSettingsTab then return end
             panelManager.CloseDropdownMenus()
@@ -658,127 +599,146 @@ local function CreateBarsTab(page)
             end
         end
 
-        -- Each tab lays its sections out in two columns of its own.
         local function BuildPage(id, build)
             local pg = tabPages[id]
             if not pg then return end
-            local C = NewColumns(pg)
+            local C = NewForm(pg)
             build(C)
-            C.Flush()
             local h = C.MaxDepth() + 16
             pg:SetHeight(h)
             pageHeights[id] = h
         end
 
         BuildPage("appearance", function(C)
-            local left = C.Get(1)
-            C.Header(left, L["Size & Icon"])
-            C.Slider(left, L["Bar Width"], 0, 600, bar.width or 0, function(v)
+            local col = C.cursor
+            C.Header(col, L["Size & Icon"])
+            C.Slider(col, L["Bar Width"], 0, 600, bar.width or 0, function(v)
                 local value = UI.RoundToInt(v)
                 if value > 0 and value < 60 then value = 60 end
                 Write("width", value)
             end)
-            C.Label(left, L["0 = automatic width"], true, true)
-            C.Slider(left, L["Bar Height"], 4, 40, bar.height or 20, function(v)
+            C.Label(col, L["0 = automatic width"], true, true)
+            C.Slider(col, L["Bar Height"], 4, 40, bar.height or 20, function(v)
                 Write("height", UI.RoundToInt(v))
             end)
-            C.Label(left, L["Icon Position"])
-            C.Dropdown(left, ICON_POS_OPTIONS,
+            local iconPosition = C.DropdownRow(col, L["Icon Position"])
+            iconPosition:SetDefaultText(UI.GetOptionLabel(ICON_POS_OPTIONS, bar.iconPosition or "LEFT", L["Left"]))
+            UI.SetupValueDropdown(iconPosition, ICON_POS_OPTIONS,
                 function() return bar.iconPosition or "LEFT" end,
                 function(val)
                     bar.iconPosition = val
                     Save()
                     ShowBarSettings(bar, groupIndex, scrollFrame:GetVerticalScroll())
-                end,
-                UI.GetOptionLabel(ICON_POS_OPTIONS, bar.iconPosition or "LEFT", L["Left"]))
+                end)
             if bar.iconPosition ~= "HIDDEN" then
-                C.Gap(left, 12)
-                C.Slider(left, L["Icon-Bar Gap"], -1, 20, bar.iconGap or 1, function(v)
+                C.Slider(col, L["Icon-Bar Gap"], -1, 20, bar.iconGap or 1, function(v)
                     Write("iconGap", UI.RoundToInt(v))
                 end)
             end
 
-            local right = C.Get(2)
-            C.Header(right, L["Texture & Colors"])
-            C.Label(right, L["Bar Texture"])
-            local dd = MakeDropdown(tabPages.appearance)
-            dd:SetWidth(200)
-            dd:SetPoint("TOPLEFT", right.x, right.y)
+            C.Header(col, L["Style"])
+            local paste = Action(tabPages.appearance, L["Paste"], 66, function()
+                if not copiedStyle then return end
+                PasteAppearance(bar)
+                Save()
+                ShowBarSettings(bar, groupIndex)
+            end)
+            paste:SetPoint("TOPLEFT", COL_W - 66, col.y + 28)
+            paste:SetEnabled(copiedStyle ~= nil)
+            local copy = Action(tabPages.appearance, L["Copy"], 66, function()
+                copiedStyle = CDM:DeepCopy(bar)
+                paste:Enable()
+            end)
+            copy:SetPoint("RIGHT", paste, "LEFT", -6, 0)
+            C.Gap(col, 6)
+            local barType = C.DropdownRow(col, L["Bar Type"])
+            barType:SetDefaultText(UI.GetOptionLabel(BAR_TYPE_OPTIONS, bar.barType, L["Timer Bar"]))
+            UI.SetupValueDropdown(barType, BAR_TYPE_OPTIONS,
+                function() return bar.barType end,
+                function(value)
+                    if value == bar.barType then return end
+                    bar.barType = value
+                    M.NormalizeBar(bar)
+                    Save()
+                    RefreshAll()
+                    ShowBarSettings(bar, groupIndex)
+                end)
+            local dd = C.DropdownRow(col, L["Bar Texture"])
             dd:SetDefaultText(bar.texture or "Solid")
             UI.SetupMediaDropdown(dd, "statusbar",
                 function() return bar.texture or "Solid" end,
                 function(name) bar.texture = name; Save() end,
                 function(name) dd:SetDefaultText(name or "Solid") end)
-            right.y = right.y - 40
-            C.ColorRow(right, L["Bar Color"], bar.barColor,
+            C.Gap(col, 8)
+            C.ColorRow(col, L["Bar Color"], bar.barColor,
                 function(r, g, b, a) WriteColor("barColor", r, g, b, a) end)
-            C.ColorRow(right, L["Background Color"], bar.bgColor,
+            C.ColorRow(col, L["Background Color"], bar.bgColor,
                 function(r, g, b, a) WriteColor("bgColor", r, g, b, a) end)
-            C.Gap(right, 6)
-            C.Check(right, L["Hide Border"], bar.hideBorder == true,
+            C.Gap(col, 6)
+            local border = C.Check(col, L["Hide Border"], bar.hideBorder == true,
                 function(checked) Write("hideBorder", checked) end)
-            C.Check(right, L["Show Spark"], bar.showSpark == true,
+            border:SetWidth(184)
+            local spark = UI.CreateModernCheckbox(tabPages.appearance, L["Show Spark"], bar.showSpark == true,
                 function(checked) Write("showSpark", checked) end)
+            spark:SetWidth(184)
+            spark:SetPoint("LEFT", border, "RIGHT", 10, 0)
         end)
 
         BuildPage("text", function(C)
-            local left = C.Get(1)
-            C.Header(left, L["Stack Count"])
+            local col = C.cursor
+            C.Header(col, L["Stack Count"])
             local shownStack = bar.showApplications ~= false
-            C.Check(left, L["Show Stack Count"], shownStack, function(checked)
+            C.Check(col, L["Show Stack Count"], shownStack, function(checked)
                 bar.showApplications = checked
                 Save()
                 ShowBarSettings(bar, groupIndex, scrollFrame:GetVerticalScroll())
             end)
             if shownStack then
-                C.Slider(left, L["Font Size"], 6, 32, bar.applicationsFontSize or 15,
+                C.Slider(col, L["Font Size"], 6, 32, bar.applicationsFontSize or 15,
                     function(v) Write("applicationsFontSize", UI.RoundToInt(v)) end)
-                C.ColorRow(left, L["Color"], bar.applicationsColor,
+                C.ColorRow(col, L["Color"], bar.applicationsColor,
                     function(r, g, b, a) WriteColor("applicationsColor", r, g, b, a) end)
-                C.Label(left, L["Position"])
-                C.PositionDropdown(left,
+                C.PositionDropdown(col, L["Position"],
                     function() return bar.applicationsPosition or "CENTER" end,
                     function(val) bar.applicationsPosition = val; Save() end,
                     bar.applicationsPosition or "CENTER")
-                C.Gap(left, 12)
-                C.Slider(left, L["X Offset"], -50, 50, bar.applicationsOffsetX or 0,
+                C.Gap(col, 12)
+                C.Slider(col, L["X Offset"], -50, 50, bar.applicationsOffsetX or 0,
                     function(v) Write("applicationsOffsetX", UI.RoundToInt(v)) end)
-                C.Slider(left, L["Y Offset"], -20, 20, bar.applicationsOffsetY or 0,
+                C.Slider(col, L["Y Offset"], -20, 20, bar.applicationsOffsetY or 0,
                     function(v) Write("applicationsOffsetY", UI.RoundToInt(v)) end)
             end
 
             if not isStack then
-                local right = C.Get(2)
-                C.Header(right, L["Duration"])
-                C.Check(right, L["Show Duration Text"], bar.showDuration ~= false, function(checked)
+                C.Header(col, L["Duration"])
+                C.Check(col, L["Show Duration Text"], bar.showDuration ~= false, function(checked)
                     bar.showDuration = checked
                     Save()
                     ShowBarSettings(bar, groupIndex, scrollFrame:GetVerticalScroll())
                 end)
                 if bar.showDuration ~= false then
-                    C.Slider(right, L["Font Size"], 6, 32, bar.durationFontSize or 15,
+                    C.Slider(col, L["Font Size"], 6, 32, bar.durationFontSize or 15,
                         function(v) Write("durationFontSize", UI.RoundToInt(v)) end)
-                    C.ColorRow(right, L["Color"], bar.durationColor,
+                    C.ColorRow(col, L["Color"], bar.durationColor,
                         function(r, g, b, a) WriteColor("durationColor", r, g, b, a) end)
-                    C.Label(right, L["Position"])
-                    C.PositionDropdown(right,
+                    C.PositionDropdown(col, L["Position"],
                         function() return bar.durationPosition or "RIGHT" end,
                         function(val) bar.durationPosition = val; Save() end,
                         bar.durationPosition or "RIGHT")
-                    C.Gap(right, 12)
-                    C.Slider(right, L["X Offset"], -50, 50, bar.durationOffsetX or -2,
+                    C.Gap(col, 12)
+                    C.Slider(col, L["X Offset"], -50, 50, bar.durationOffsetX or -2,
                         function(v) Write("durationOffsetX", UI.RoundToInt(v)) end)
-                    C.Slider(right, L["Y Offset"], -20, 20, bar.durationOffsetY or 0,
+                    C.Slider(col, L["Y Offset"], -20, 20, bar.durationOffsetY or 0,
                         function(v) Write("durationOffsetY", UI.RoundToInt(v)) end)
-                    C.Gap(right, 8)
+                    C.Gap(col, 8)
                     local decimals = bar.timerDecimals ~= false
-                    C.Check(right, L["Show Decimals"], decimals, function(checked)
+                    C.Check(col, L["Show Decimals"], decimals, function(checked)
                         bar.timerDecimals = checked
                         Save()
                         ShowBarSettings(bar, groupIndex, scrollFrame:GetVerticalScroll())
                     end)
                     if decimals then
-                        C.Slider(right, L["Decimal Threshold"], 3, 120, bar.decimalThreshold or 5,
+                        C.Slider(col, L["Decimal Threshold"], 3, 120, bar.decimalThreshold or 5,
                             function(v) Write("decimalThreshold", UI.RoundToInt(v)) end)
                     end
                 end
@@ -788,7 +748,7 @@ local function CreateBarsTab(page)
         -- ---- Custom: behaviour unique to this bar type ----
         BuildPage("custom", function(C)
             if isStack then
-                C.Section(1, function(col)
+                C.Section(function(col)
                     C.Header(col, L["Stack Fill"])
                     C.Slider(col, L["Max Stacks"], 1, 100, bar.maxStacks or 1,
                         function(v) Write("maxStacks", UI.RoundToInt(v)) end)
@@ -800,7 +760,7 @@ local function CreateBarsTab(page)
                 bar.colorThresholds = bar.colorThresholds or {}
                 local thresholds = bar.colorThresholds
 
-                C.Section(2, function(col)
+                C.Section(function(col)
                     C.Header(col, L["Threshold Colors"])
                     C.Label(col, L["The bar recolors once it reaches this many stacks."], true, true)
 
@@ -878,7 +838,7 @@ local function CreateBarsTab(page)
                     col.y = col.y - 32
                 end)
 
-                C.Section(1, function(col)
+                C.Section(function(col)
                     local pg = tabPages.custom
                     C.Header(col, L["Tick Marks"])
                     local tickLabel = pg:CreateFontString(nil, "OVERLAY", "CDM_Font14")
@@ -910,9 +870,9 @@ local function CreateBarsTab(page)
 
         ResizeToTab = function(id)
             local h = (pageHeights[id] or 0)
-            tabHost:SetHeight(math.abs(pagesTop) + h)
+            tabHost:SetHeight(math.max(1, h))
             -- Keep enough canvas below the current viewport when controls collapse.
-            rc:SetHeight(math.max(contentHeightFloor, math.abs(pagesTop) + h + 16))
+            rc:SetHeight(math.max(contentHeightFloor, h + 16))
         end
 
         -- The helper already selected `barSettingsTab` at construction and its
@@ -931,109 +891,213 @@ local function CreateBarsTab(page)
         end
     end
 
-    local addBarPopup
-    local addBarPopupContent
+    local function CreatePicker()
+        local window = CreateFrame("Frame", nil, page)
+        window:SetAllPoints(editor)
+        window:Hide()
+        local pickerTitle = Label(window, L["Create Bar"], "CDM_Font18")
+        pickerTitle:SetPoint("LEFT", buttonRow, "LEFT", CONTENT_X, 0)
+        pickerTitle:SetTextColor(CDM_C.GOLD.r, CDM_C.GOLD.g, CDM_C.GOLD.b)
 
-    ShowAddBarPopup = function(targetGroupIndex)
-        CommitPendingRename(true)
-        panelManager.CloseDropdownMenus()
-        local targetGroups = EnsureGroups()
-        if not targetGroups then return end
-        targetGroupIndex = targetGroupIndex or 1
-        if not addBarPopup then
-            addBarPopup = UI.CreateModalOverlay()
-        end
-        addBarPopup:Hide()
-        DestroyFrame(addBarPopupContent)
-        local rc = CreateFrame("Frame", nil, addBarPopup.window)
-        rc:SetPoint("TOPLEFT", 22, -38)
-        rc:SetWidth(300)
-        addBarPopupContent = rc
+        local target, sourceDB, spec, barType
+        local tracked, chosen, buttons = {}, {}, {}
+        local destination = UI.CreateDropdown(window)
+        destination:SetPoint("TOPLEFT", 0, -38)
+        destination:SetPoint("TOPRIGHT", -188, -38)
+        Label(window, L["Group"]):SetPoint("TOPLEFT", 0, -14)
 
-        local popupDB = CDM.db
-        local popupSpecID = currentSpecID
-        local groups = GetGroups()
-        local targetGroup = groups and groups[targetGroupIndex]
-        if not targetGroup then return end
-
-        local header = rc:CreateFontString(nil, "ARTWORK", "CDM_Font18")
-        header:SetPoint("TOPLEFT")
-        header:SetWidth(300)
-        header:SetJustifyH("LEFT")
-        header:SetWordWrap(false)
-        header:SetText(L["Add Bar to:"] .. " " .. (targetGroup.name or L["Group"]))
-        header:SetTextColor(CDM_C.GOLD.r, CDM_C.GOLD.g, CDM_C.GOLD.b, 1)
-
-        local listLabel = rc:CreateFontString(nil, "OVERLAY", "CDM_Font14")
-        listLabel:SetText(L["Tracked buffs"])
-        listLabel:SetPoint("TOPLEFT", 0, -32)
-        UI.SetTextWhite(listLabel)
-
-        local tracked = CDM.GetBuffBarTrackedSpells and CDM.GetBuffBarTrackedSpells() or {}
-        local listHeight = math.max(1, #tracked) * 28
-        local list = CreateFrame("Frame", nil, rc)
-        list:SetPoint("TOPLEFT", 0, -58)
-        list:SetSize(300, listHeight)
-
-        if #tracked == 0 then
-            local msg = list:CreateFontString(nil, "OVERLAY", "CDM_Font14")
-            msg:SetPoint("TOPLEFT", 0, -4)
-            msg:SetText(L["(No tracked buffs found)"])
-            UI.SetTextMuted(msg)
+        local function SetGroup(index)
+            target = GetGroups()[index]
+            destination:OverrideText(target.name or L["Group"])
         end
 
-        for i, entry in ipairs(tracked) do
-            local added = M.IsSpellConfigured(entry.spellID, currentSpecID)
-            local row = CreateFrame("Button", nil, list)
-            row:SetSize(300, 28)
-            row:SetPoint("TOPLEFT", 0, -(i - 1) * 28)
-            row:SetHighlightTexture("Interface\\Buttons\\WHITE8X8")
-            row:GetHighlightTexture():SetVertexColor(1, 1, 1, 0.1)
+        local rule = window:CreateTexture(nil, "ARTWORK")
+        UI.StyleDivider(rule)
+        rule:SetPoint("TOPLEFT", 0, -84)
+        rule:SetPoint("TOPRIGHT", 0, -84)
+        local heading = Label(window, L["Tracked Buffs"])
+        heading:SetPoint("TOPLEFT", 0, -100)
+        local notice = Label(window, "", "CDM_Font12")
+        notice:SetPoint("TOPRIGHT", 0, -101)
+        UI.SetTextMuted(notice)
 
-            local rowIcon = row:CreateTexture(nil, "ARTWORK")
-            rowIcon:SetSize(22, 22)
-            rowIcon:SetPoint("LEFT", 0, 0)
-            rowIcon:SetTexture(entry.icon or 134400)
-            CDM_C.ApplyIconTexCoord(rowIcon, CDM_C.GetEffectiveZoomAmount())
+        local scroll = CreateFrame("ScrollFrame", nil, window, "ScrollFrameTemplate")
+        UI.StyleScrollBar(scroll)
+        scroll:SetPoint("TOPLEFT", 0, -126)
+        scroll:SetPoint("BOTTOMRIGHT", -18, 0)
+        local list = CreateFrame("Frame", nil, scroll)
+        list:SetSize(math.max(1, scroll:GetWidth()), 1)
+        scroll:SetScrollChild(list)
+        scroll:HookScript("OnSizeChanged", function(_, width) list:SetWidth(math.max(1, width)) end)
+        local message = Label(scroll, "")
+        message:SetPoint("CENTER")
+        message:SetWidth(360)
+        message:SetWordWrap(true)
+        message:SetJustifyH("CENTER")
+        UI.SetTextMuted(message)
 
-            local label = row:CreateFontString(nil, "OVERLAY", "CDM_Font14")
-            label:SetPoint("LEFT", rowIcon, "RIGHT", 6, 0)
-            label:SetPoint("RIGHT", row, "RIGHT", -4, 0)
-            label:SetJustifyH("LEFT")
-            label:SetWordWrap(false)
-            if added then
-                label:SetText(entry.name .. " |cff888888(" .. L["added"] .. ")|r")
-                UI.SetTextFaint(label)
-            else
-                label:SetText(entry.name)
+        local cancel = Action(window, L["Cancel"], 80, ClosePicker)
+        cancel:SetPoint("RIGHT", buttonRow, "RIGHT")
+        pickerTitle:SetPoint("RIGHT", cancel, "LEFT", -12, 0)
+
+        local CreateBars
+        local total = 0
+        local function UpdateSelection()
+            total = 0
+            for i, entry in ipairs(tracked) do
+                local active = chosen[entry.spellID] == true
+                if active then total = total + 1 end
+                buttons[i].selection:SetShown(active)
             end
+            notice:SetText("")
+        end
 
-            local sid, sname = entry.spellID, entry.name
-            row:SetScript("OnClick", function()
-                local currentGroups = GetGroups()
-                if not page:IsShown() or popupDB ~= CDM.db or popupSpecID ~= currentSpecID
-                    or not currentGroups or currentGroups[targetGroupIndex] ~= targetGroup then
-                    addBarPopup:Hide()
+        local types = UI.CreateDropdown(window)
+        types:SetPoint("TOPRIGHT", 0, -38)
+        types:SetWidth(172)
+        Label(window, L["Bar Type"]):SetPoint("TOPLEFT", window, "TOPRIGHT", -172, -14)
+        UI.SetupValueDropdown(types, BAR_TYPE_OPTIONS, function() return barType end, function(value, label)
+            barType = value
+            types:OverrideText(label)
+        end)
+
+        local function AcquireButton(i)
+            if buttons[i] then return buttons[i] end
+            local button = CreateFrame("Button", nil, list)
+            buttons[i] = button
+            button:SetPoint("TOPLEFT", 0, -(i - 1) * ROW_H)
+            button:SetPoint("TOPRIGHT", 0, -(i - 1) * ROW_H)
+            button:SetHeight(ROW_H)
+            button.selection = Shared.CreateSelectionBackground(button)
+            button:SetHighlightTexture("Interface\\Buttons\\WHITE8X8")
+            button:GetHighlightTexture():SetVertexColor(1, 1, 1, 0.08)
+            button.icon = button:CreateTexture(nil, "ARTWORK")
+            button.icon:SetSize(22, 22)
+            button.icon:SetPoint("LEFT", 6, 0)
+            button.name = Label(button, "")
+            button.name:SetPoint("LEFT", 36, 0)
+            button.added = Label(button, L["Already added"], "CDM_Font12")
+            button.added:SetPoint("RIGHT", -34, 0)
+            UI.SetTextMuted(button.added)
+            local add = UI.CreateViewerAddButton(button, true)
+            add:SetSize(28, 28)
+            add:SetPoint("RIGHT")
+            add:HookScript("OnEnter", function(self)
+                GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+                if chosen[button.entry.spellID] and total > 1 then
+                    GameTooltip:SetText(string.format(L["Create %d selected bars"], total))
+                else
+                    GameTooltip:SetText(string.format(L["Create bar for %s"], button.entry.name))
+                end
+                GameTooltip:Show()
+            end)
+            add:HookScript("OnLeave", function() GameTooltip:Hide() end)
+            add:SetScript("OnClick", function()
+                GameTooltip:Hide()
+                local id = button.entry.spellID
+                CreateBars(chosen[id] and chosen or { [id] = true })
+            end)
+            button:SetScript("OnClick", function(self)
+                local id = self.entry.spellID
+                chosen[id] = not chosen[id]
+                UpdateSelection()
+            end)
+            return button
+        end
+
+        local function PopulateList()
+            for i, entry in ipairs(tracked) do
+                local button = AcquireButton(i)
+                button.entry = entry
+                button.name:SetText(entry.name)
+                button.icon:SetTexture(entry.icon or 134400)
+                CDM_C.ApplyIconTexCoord(button.icon, CDM_C.GetEffectiveZoomAmount())
+                local added = M.IsSpellConfigured(entry.spellID, spec)
+                button.added:SetShown(added)
+                button.name:SetPoint("RIGHT", added and -132 or -34, 0)
+                button:Show()
+            end
+            for i = #tracked + 1, #buttons do buttons[i]:Hide() end
+            list:SetHeight(math.max(1, #tracked * ROW_H))
+            scroll:SetVerticalScroll(0)
+            message:SetShown(#tracked == 0)
+            message:SetText(L["Enable buffs in the Bars section of Blizzard's Cooldown Manager to see them here."])
+            UpdateSelection()
+        end
+
+        window:HookScript("OnHide", function()
+            editor:Show()
+            title:Show()
+            addBar:Enable()
+            UI.CloseAllDropdownMenus()
+            target, sourceDB = nil, nil
+        end)
+
+        CreateBars = function(selection)
+            local index
+            for i, group in ipairs(GetGroups()) do
+                if group == target then index = i; break end
+            end
+            if not index or not page:IsShown() or CDM.db ~= sourceDB or currentSpecID ~= spec
+                or M.GetSpecID() ~= spec then window:Hide(); return end
+
+            -- Only Blizzard's Bars viewer supplies candidates, including at commit time.
+            local current = CDM.GetBuffBarTrackedSpells()
+            local pending, available = {}, {}
+            for _, entry in ipairs(current) do
+                available[entry.spellID] = true
+                if selection[entry.spellID] then
+                    pending[#pending + 1] = M.CreateBar(entry.spellID, entry.name, barType)
+                end
+            end
+            for id, selected in pairs(selection) do
+                if selected and not available[id] then
+                    tracked = current
+                    wipe(chosen)
+                    PopulateList()
+                    notice:SetText(L["Tracked buffs changed. Select buffs again."])
                     return
                 end
-                targetGroup.bars = targetGroup.bars or {}
-                local destination = targetGroup.bars
-
-                local newBar = M.CreateBar(sid, sname, M.TYPE_TIMER)
-                destination[#destination + 1] = newBar
-                selectedBar = newBar
-                selectedBarGroupIndex = targetGroupIndex
-                selectedGroupIndex = nil
-                addBarPopup:Hide()
-                SaveAndRefresh()
-                RefreshBrowserIfNeeded()
-                ShowBarSettings(newBar, targetGroupIndex)
-            end)
+            end
+            if not pending[1] then return end
+            target.bars = target.bars or {}
+            for _, bar in ipairs(pending) do target.bars[#target.bars + 1] = bar end
+            window:Hide()
+            SaveAndRefresh()
+            SelectBar(pending[1], index)
         end
 
-        rc:SetHeight(58 + listHeight)
-        addBarPopup.window:SetSize(344, rc:GetHeight() + 58)
-        addBarPopup:Show()
+        function window:Open(index)
+            sourceDB, spec, barType = CDM.db, currentSpecID, M.TYPE_TIMER
+            local options = {}
+            for i, group in ipairs(GetGroups()) do
+                options[i] = { value = i, label = group.name or L["Group"] }
+            end
+            local selected = index
+            SetGroup(index)
+            UI.SetupValueDropdown(destination, options, function() return selected end, function(i)
+                selected = i
+                SetGroup(i)
+            end)
+            tracked = CDM.GetBuffBarTrackedSpells()
+            wipe(chosen)
+            types:OverrideText(L["Timer Bar"])
+            PopulateList()
+            editor:Hide()
+            title:Hide()
+            addBar:Disable()
+            self:Show()
+        end
+        return window
+    end
+
+    ShowPicker = function(index)
+        FinishNaming(false)
+        panelManager.CloseDropdownMenus()
+        if not GetGroups()[index] then return end
+        if picker and picker:IsShown() then ClosePicker() end
+        picker = picker or CreatePicker()
+        picker:Open(index)
     end
 
     local function RefreshSelection()
@@ -1047,7 +1111,8 @@ local function CreateBarsTab(page)
     end
 
     local function SelectGroup(index)
-        CommitPendingRename(true)
+        FinishNaming(false)
+        ClosePicker()
         browserGroupIndex = index
         selectedGroupIndex = index
         selectedBar, selectedBarGroupIndex = nil, nil
@@ -1056,6 +1121,7 @@ local function CreateBarsTab(page)
     end
 
     function page.OpenSearchSection(id, kind)
+        ClosePicker()
         local groups = GetGroups()
         if not groups or not groups[1] then return end
         if id == "group" then
@@ -1079,33 +1145,65 @@ local function CreateBarsTab(page)
         end
         if not Matches(selectedBar) then return end
         barSettingsTab = id
+        collapsed[groups[selectedBarGroupIndex]] = nil
         RefreshAll()
         RefreshSelection()
     end
 
-    local function RenameGroup(index)
-        if not index then return end
-        if browserGroupIndex ~= index then SelectGroup(index) end
-        CommitPendingRename(true)
-        renameActiveGroupIndex = index
-        RefreshAll()
+    local naming = CreateFrame("Frame", nil, buttonRow)
+    naming:SetAllPoints()
+    naming:Hide()
+    local nameBox = UI.CreateEditBox(naming)
+    nameBox:SetSize(300, 24)
+    nameBox:SetPoint("LEFT")
+    nameBox:SetMaxLetters(40)
+    local confirm = Action(naming, L["Create"], 100, function() FinishNaming(true) end, true)
+    confirm:SetPoint("LEFT", nameBox, "RIGHT", 8, 0)
+    local cancel = Action(naming, L["Cancel"], 88, function() FinishNaming(false) end)
+    cancel:SetPoint("LEFT", confirm, "RIGHT", 6, 0)
+
+    FinishNaming = function(apply)
+        if not naming:IsShown() then return end
+        local name = nameBox:GetText():match("^%s*(.-)%s*$")
+        if apply and name == "" then nameBox:SetFocus(); return end
+        nameBox:ClearFocus()
+        naming:Hide()
+        editTools:Show()
+        if not apply or currentDB ~= CDM.db or currentSpecID ~= M.GetSpecID() then return end
+        local groups = GetGroups()
+        local index = #groups + 1
+        groups[index] = M.CreateGroup(groups, name)
+        SaveAndRefresh()
+        SelectGroup(index)
+    end
+    nameBox:SetScript("OnEnterPressed", function() FinishNaming(true) end)
+    nameBox:SetScript("OnEscapePressed", function() FinishNaming(false) end)
+
+    local function BeginNaming()
+        local groups = GetGroups()
+        ClosePicker()
+        editTools:Hide()
+        naming:Show()
+        local number = #groups + 1
+        local names = {}
+        for _, group in ipairs(groups) do names[group.name or ""] = true end
+        while names[L["BAR"] .. number] do number = number + 1 end
+        nameBox:SetText(L["BAR"] .. number)
+        nameBox:SetFocus()
+        nameBox:HighlightText()
     end
 
-    local function DuplicateGroup(index)
-        local groups = EnsureGroups()
-        local gd = groups and groups[index]
-        if not gd then return end
-        CommitPendingRename(true)
-        local clone = M.CreateGroup(groups,
-            Shared.GetUniqueGroupName(groups, gd.name or L["Group"]))
-        for _, key in ipairs({ "grow", "spacing", "anchorTarget", "anchorPoint", "anchorRelativeTo", "offsetX", "offsetY" }) do
-            clone[key] = gd[key]
-        end
-        for _, bar in ipairs(gd.bars or {}) do clone.bars[#clone.bars + 1] = M.CloneBar(bar) end
-        groups[#groups + 1] = clone
-        SaveAndRefresh()
-        SelectGroup(#groups)
-    end
+    local addGroup = Action(editTools, L["+ Group"], 88, BeginNaming)
+    addGroup:SetPoint("LEFT")
+    addBar = Action(editTools, L["+ New Bar"], 88, function()
+        ShowPicker(browserGroupIndex)
+    end, true)
+    addBar:SetPoint("LEFT", addGroup, "RIGHT", 8, 0)
+    local bolt = editTools:CreateTexture(nil, "ARTWORK")
+    bolt:SetTexture("Interface\\AddOns\\CDM\\Media\\Textures\\HeaderBolt.png")
+    bolt:SetSize(24, 24)
+    bolt:SetVertexColor(0.5, 0.5, 0.5, 1)
+    bolt:SetPoint("CENTER", editTools, "LEFT", LIST_W, 0)
 
     local function DeleteGroup(index)
         local groups = GetGroups()
@@ -1115,7 +1213,7 @@ local function CreateBarsTab(page)
         local function Delete()
             if not page:IsShown() or CDM.db ~= sourceDB or currentSpecID ~= sourceSpec
                 or GetGroups()[index] ~= gd then return end
-            CommitPendingRename(renameActiveGroupIndex ~= index)
+            FinishNaming(false)
             table.remove(groups, index)
             local destination = EnsureGroups()[1]
             destination.bars = destination.bars or {}
@@ -1152,274 +1250,183 @@ local function CreateBarsTab(page)
         end
     end
 
-    local function ShowGroupMenu(owner, index)
-        if not index then return end
-        MenuUtil.CreateContextMenu(owner, function(_, root)
-            root:CreateButton(L["Rename"], function() RenameGroup(index) end)
-            root:CreateButton(L["Add Bar"], function() ShowAddBarPopup(index) end)
-            root:CreateButton(L["Duplicate"], function() DuplicateGroup(index) end)
-            root:CreateDivider()
-            root:CreateButton(L["Delete Group"], function() DeleteGroup(index) end)
-        end)
-    end
-
-    ShowBarMenu = function(owner, bar)
-        MenuUtil.CreateContextMenu(owner, function(_, root)
-            root:CreateButton(L["Remove Bar"], function()
-                M.RemoveBar(bar, currentSpecID)
-                if selectedBar == bar then
-                    selectedBar, selectedBarGroupIndex = nil, nil
-                    selectedGroupIndex = browserGroupIndex
-                end
-                SaveAndRefresh()
-                RefreshAll()
-                RefreshSelection()
-            end)
-        end)
-    end
-
-    local addGroupBtn = UI.CreateTextButton(buttonRow)
-    addGroupBtn:SetSize(100, 22)
-    addGroupBtn:SetPoint("LEFT", 0, 0)
-    addGroupBtn:SetText(L["Add Group"])
-    addGroupBtn:SetScript("OnClick", function()
-        CommitPendingRename(true)
-        local groups = EnsureGroups()
-        if not groups then return end
-        local names = {}
-        for _, group in ipairs(groups) do
-            if group.name then names[group.name] = true end
+    local function RemoveRow(row)
+        FinishNaming(false)
+        ClosePicker()
+        GameTooltip:Hide()
+        if not row.bar then
+            DeleteGroup(row.index)
+            return
         end
-        local number = 1
-        while names[L["BAR"] .. number] do number = number + 1 end
-        groups[#groups + 1] = M.CreateGroup(groups, L["BAR"] .. number)
+        local bar, index, slot = row.bar, row.index, row.slot
+        if not M.RemoveBar(bar, currentSpecID) then return end
         SaveAndRefresh()
-        SelectGroup(#groups)
-    end)
-
-    local groupRows = {}
-    local function AcquireGroupRow(index)
-        local row = groupRows[index]
-        if not row then
-            row = CreateFrame("Frame", nil, groupList)
-            row.titleButton = CreateFrame("Button", nil, row)
-            row.titleButton:SetPoint("TOPLEFT")
-            row.titleButton:SetPoint("TOPRIGHT")
-            row.titleButton:SetHeight(GROUP_TITLE_H)
-            row.titleButton:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-            row.title = row.titleButton:CreateFontString(nil, "OVERLAY", "CDM_Font14")
-            row.title:SetPoint("LEFT", 2, 0)
-            row.title:SetPoint("RIGHT", -4, 0)
-            row.title:SetJustifyH("LEFT")
-            row.title:SetWordWrap(false)
-
-            row.strip = CreateFrame("Frame", nil, row, "BackdropTemplate")
-            row.strip:SetPoint("TOPLEFT", 0, -GROUP_TITLE_H)
-            row.strip:SetBackdrop({ bgFile = CDM_C.TEX_WHITE8X8, edgeFile = CDM_C.TEX_WHITE8X8, edgeSize = 1 })
-            row.strip:SetBackdropColor(0.035, 0.035, 0.035, 0.65)
-            row.strip:SetBackdropBorderColor(0.35, 0.35, 0.35, 0.7)
-            row.selection = CreateFrame("Frame", nil, row, "BackdropTemplate")
-            row.selection:SetAllPoints()
-            row.selection:SetBackdrop({ edgeFile = CDM_C.TEX_WHITE8X8, edgeSize = 1 })
-            row.selection:SetBackdropBorderColor(CDM_C.GOLD.r, CDM_C.GOLD.g, CDM_C.GOLD.b, 0.8)
-            row.selection:SetFrameLevel(row:GetFrameLevel() + 6)
-            row.selection:Hide()
-            row.highlight = row.strip:CreateTexture(nil, "OVERLAY")
-            row.highlight:SetAllPoints()
-            row.highlight:SetColorTexture(1, 0.82, 0, 0.14)
-            row.highlight:Hide()
-            row.selectButton = CreateFrame("Button", nil, row.strip)
-            row.selectButton:SetAllPoints()
-            row.selectButton:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-
-            row.deleteButton = UI.CreateTextButton(row.strip, { r = 1, g = 0.267, b = 0.267 })
-            row.deleteButton:SetSize(ICON_SIZE, ICON_SIZE)
-            row.deleteButton:SetPoint("TOPLEFT", STRIP_PAD, -STRIP_PAD)
-            row.deleteButton:SetFrameLevel(row.selectButton:GetFrameLevel() + 2)
-            local cross = UI.ApplyCrossIcon(row.deleteButton)
-            cross:SetSize(18, 18)
-            row.addButton = UI.CreateTextButton(row.strip, CDM_C.GOLD)
-            row.addButton:SetSize(ICON_SIZE, ICON_SIZE)
-            row.addButton:SetFrameLevel(row.selectButton:GetFrameLevel() + 2)
-            local plusH = row.addButton:CreateTexture(nil, "ARTWORK", nil, 2)
-            plusH:SetSize(10, 2)
-            plusH:SetPoint("CENTER")
-            plusH:SetColorTexture(CDM_C.GOLD.r, CDM_C.GOLD.g, CDM_C.GOLD.b, 1)
-            local plusV = row.addButton:CreateTexture(nil, "ARTWORK", nil, 2)
-            plusV:SetSize(2, 10)
-            plusV:SetPoint("CENTER")
-            plusV:SetColorTexture(CDM_C.GOLD.r, CDM_C.GOLD.g, CDM_C.GOLD.b, 1)
-            row.icons = {}
-            groupRows[index] = row
+        if selectedBar == bar then
+            local bars = GetGroups()[index].bars
+            local nextBar = bars[slot] or bars[slot - 1]
+            if nextBar then SelectBar(nextBar, index) else SelectGroup(index) end
+        else
+            RefreshAll()
+            if selectedGroupIndex == index then RefreshSelection() end
         end
-        row.highlight:Hide()
-        row.title:Show()
-        if row.renameBox and row.renameBox ~= renameActiveEditBox then row.renameBox:Hide() end
-        row:Show()
+    end
+
+    local renameBox
+    local function RenameGroup(row)
+        if row.bar or renameBox then return end
+        FinishNaming(false)
+        ClosePicker()
+        local group = GetGroups()[row.index]
+        if not group then return end
+        GameTooltip:Hide()
+        local function Done(name)
+            renameBox = nil
+            row.title:Show()
+            if not name or currentDB ~= CDM.db or currentSpecID ~= M.GetSpecID()
+                or GetGroups()[row.index] ~= group then return end
+            name = name:match("^%s*(.-)%s*$")
+            if name == "" or name == group.name then return end
+            group.name = name
+            row.title:SetText(name)
+            if selectedGroupIndex == row.index then title:SetText(name) end
+            SaveAndRefresh()
+        end
+        renameBox = Shared.SetupRenameEditBox(row, row.title, row.delete, row.title,
+            row.title:GetText(), Done, Done)
+        renameBox:SetMaxLetters(40)
+        renameBox:SetFocus()
+        renameBox:HighlightText()
+    end
+
+    local BuildBrowser
+    local function AcquireRow(n)
+        if rows[n] then return rows[n] end
+        local row = CreateFrame("Button", nil, groupList)
+        rows[n] = row
+        row:RegisterForDrag("LeftButton")
+        row.selection = Shared.CreateSelectionBackground(row)
+        row.background = row:CreateTexture(nil, "BACKGROUND")
+        row.background:SetAllPoints()
+        row:SetHighlightTexture("Interface\\Buttons\\WHITE8X8")
+        row:GetHighlightTexture():SetVertexColor(1, 1, 1, 0.06)
+        row.line = row:CreateTexture(nil, "OVERLAY")
+        row.line:SetHeight(2)
+        row.line:SetColorTexture(CDM_C.GOLD.r, CDM_C.GOLD.g, CDM_C.GOLD.b)
+        row.line:Hide()
+        row.expand = CreateFrame("Button", nil, row)
+        row.expand:SetSize(24, 26)
+        row.expand:SetPoint("LEFT")
+        row.chevron = Shared.CreateHeaderChevron(row.expand)
+        row.chevron.SetBrightness(0.8)
+        row.expand:SetScript("OnClick", function()
+            local group = GetGroups()[row.index]
+            collapsed[group] = not collapsed[group]
+            BuildBrowser(true)
+        end)
+        row.icon = row:CreateTexture(nil, "ARTWORK")
+        row.icon:SetSize(Shared.SPELL_ICON_SIZE, Shared.SPELL_ICON_SIZE)
+        row.icon:SetPoint("LEFT", Shared.SPELL_ROW_PAD, 0)
+        row.title = Label(row, "", "CDM_Font12")
+        row.delete = CreateFrame("Button", nil, row)
+        row.delete:SetSize(16, 16)
+        row.delete:SetPoint("RIGHT", -6, 0)
+        row.delete:SetFrameLevel(row:GetFrameLevel() + 2)
+        row.cross = Shared.StyleQuietDeleteButton(row.delete, 20)
+        row.delete:HookScript("OnEnter", function(self)
+            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+            GameTooltip:SetText(row.bar and L["Remove Bar"] or L["Delete Group"])
+            GameTooltip:Show()
+        end)
+        row.delete:HookScript("OnLeave", function() GameTooltip:Hide() end)
+        row.delete:SetScript("OnClick", function() RemoveRow(row) end)
+        row.title:SetPoint("RIGHT", row.delete, "LEFT", -4, 0)
+        row:SetScript("OnClick", function(self)
+            if self.bar then SelectBar(self.bar, self.index) else SelectGroup(self.index) end
+        end)
+        row:SetScript("OnDoubleClick", function(self)
+            if not self.bar then RenameGroup(self) end
+        end)
+        row:SetScript("OnEnter", function(self)
+            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+            if self.bar and self.bar.spellID then
+                GameTooltip:SetSpellByID(self.bar.spellID)
+                GameTooltip:AddLine(self.bar.barType == M.TYPE_STACK and L["Stack Bar"] or L["Timer Bar"])
+                GameTooltip:AddLine(L["Drag to reorder or move to another group."], 0.7, 0.7, 0.7)
+            else
+                GameTooltip:SetText(self.title:GetText())
+                GameTooltip:AddLine(L["Click to edit placement. Double-click to rename."], 0.7, 0.7, 0.7)
+            end
+            GameTooltip:Show()
+        end)
+        row:SetScript("OnLeave", function() GameTooltip:Hide() end)
+        row:SetScript("OnDragStart", function(self)
+            if self.bar then GameTooltip:Hide(); StartDrag(self.bar) end
+        end)
+        row:SetScript("OnDragStop", EndDrag)
         return row
     end
 
-    local function AcquireBarIcon(row, index)
-        local button = row.icons[index]
-        if not button then
-            button = CreateFrame("Button", nil, row.strip, "BackdropTemplate")
-            button:SetBackdrop({ edgeFile = CDM_C.TEX_WHITE8X8, edgeSize = 1 })
-            button:SetFrameLevel(row.selectButton:GetFrameLevel() + 2)
-            button:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-            button:RegisterForDrag("LeftButton")
-            button.icon = button:CreateTexture(nil, "ARTWORK")
-            button.icon:SetPoint("TOPLEFT", 1, -1)
-            button.icon:SetPoint("BOTTOMRIGHT", -1, 1)
-            local hover = button:CreateTexture(nil, "HIGHLIGHT")
-            hover:SetAllPoints()
-            hover:SetColorTexture(1, 1, 1, 0.15)
-            button.badge = button:CreateFontString(nil, "OVERLAY", "CDM_Font12")
-            button.badge:SetPoint("BOTTOMRIGHT", -2, 2)
-            row.icons[index] = button
-        end
-        button:Show()
-        return button
-    end
-
-    local function RevealGroup(row)
-        local offset, height = groupScroll:GetVerticalScroll(), browserFrame:GetHeight()
-        if row.offset < offset then
-            groupScroll:SetVerticalScroll(row.offset)
-        elseif row.offset + row:GetHeight() > offset + height then
-            groupScroll:SetVerticalScroll(math.max(0, row.offset + math.min(height, row:GetHeight()) - height))
-        end
-    end
-
-    local function BuildBrowser()
-        ClearDropTargets()
-        local groups = GetGroups()
-        local availableWidth = math.max(ICON_SIZE * 3 + STRIP_PAD * 2 + ICON_GAP * 2,
-            groupScroll:GetWidth() > 0 and groupScroll:GetWidth() - 4 or 640)
-        groupList:SetWidth(availableWidth)
-        for index = #groups + 1, #groupRows do groupRows[index]:Hide() end
-        local x, offset, rowHeight, selectedIconTop = 0, 0, 0, nil
-        for groupIndex, group in ipairs(groups) do
-            local row = AcquireGroupRow(groupIndex)
-            local bars = group.bars or {}
-            local columns = math.max(1, math.floor((availableWidth - STRIP_PAD * 2 - ICON_SIZE * 2 - ICON_GAP * 2) / (ICON_SIZE + ICON_GAP)))
-            columns = math.min(columns, math.max(1, #bars))
-            local lines = math.max(1, math.ceil(#bars / columns))
-            local stripWidth = STRIP_PAD * 2 + (columns + 2) * ICON_SIZE + (columns + 1) * ICON_GAP
-            local stripHeight = STRIP_PAD * 2 + lines * ICON_SIZE + (lines - 1) * ICON_GAP
-            if x > 0 and x + stripWidth > availableWidth then
-                x = 0
-                offset = offset + rowHeight + GROUP_GAP
-                rowHeight = 0
+    BuildBrowser = function(keepScroll)
+        -- Recycled rows may represent a different group after a move or collapse.
+        if renameBox then renameBox:ClearFocus() end
+        local n, height, revealTop, revealBottom = 0, 0, nil, nil
+        local function Bind(index, bar, slot)
+            n = n + 1
+            local row = AcquireRow(n)
+            local isBar = bar ~= nil
+            local crossSize = isBar and 20 or 18
+            row.cross:SetSize(crossSize, crossSize)
+            if not bar and n > 1 then height = height + Shared.GROUP_GAP end
+            local rowHeight = bar and Shared.SPELL_ROW_H or Shared.GROUP_HEADER_H
+            row:SetPoint("TOPLEFT", 0, -height)
+            row:SetPoint("TOPRIGHT", 0, -height)
+            row:SetHeight(rowHeight)
+            row.index, row.bar, row.slot = index, bar, slot
+            local active = bar and selectedBar == bar or not bar and selectedGroupIndex == index
+            if not bar and collapsed[GetGroups()[index]] and selectedBarGroupIndex == index then
+                active = true
             end
-            row.offset = offset
-            row:ClearAllPoints()
-            row:SetPoint("TOPLEFT", x, -offset)
-            row:SetSize(stripWidth, GROUP_TITLE_H + stripHeight)
-            row.strip:SetSize(stripWidth, stripHeight)
-            row.addButton:ClearAllPoints()
-            row.addButton:SetPoint("TOPRIGHT", -STRIP_PAD, -STRIP_PAD)
-            local active = selectedGroupIndex == groupIndex
             row.selection:SetShown(active)
-            row.title:SetText(group.name or (L["BAR"] .. groupIndex))
-            if active then UI.SetTextWhite(row.title) else UI.SetTextSubtle(row.title) end
-            RegisterDropTarget(row.strip, groupIndex, groupScroll)
-            row.strip.highlight = row.highlight
-            local function Select(_, button)
-                if button == "RightButton" then ShowGroupMenu(row.titleButton, groupIndex) else SelectGroup(groupIndex) end
-            end
-            row.titleButton:SetScript("OnClick", Select)
-            row.selectButton:SetScript("OnClick", Select)
-            row.deleteButton:SetScript("OnClick", function() DeleteGroup(groupIndex) end)
-            row.deleteButton:SetScript("OnEnter", function(self)
-                GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-                GameTooltip:SetText(L["Delete Group"])
-                GameTooltip:Show()
-            end)
-            row.deleteButton:SetScript("OnLeave", function() GameTooltip:Hide() end)
-            row.addButton:SetScript("OnClick", function() ShowAddBarPopup(groupIndex) end)
-            row.addButton:SetScript("OnEnter", function(self)
-                GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-                GameTooltip:SetText(L["Add Bar to:"] .. " " .. (group.name or L["Group"]))
-                GameTooltip:Show()
-            end)
-            row.addButton:SetScript("OnLeave", function() GameTooltip:Hide() end)
-            if renameActiveGroupIndex == groupIndex then
-                row.title:Hide()
-                local box = row.renameBox
-                if not box then
-                    box = UI.CreateEditBox(row)
-                    box:SetPoint("TOPLEFT", 4, -1)
-                    box:SetPoint("TOPRIGHT", -4, -1)
-                    box:SetHeight(GROUP_TITLE_H - 2)
-                    box:SetFrameLevel(row.titleButton:GetFrameLevel() + 2)
-                    box:SetMaxLetters(40)
-                    row.renameBox = box
-                end
-                local sameBox = renameActiveEditBox == box
-                if not sameBox then box:SetText(group.name or L["Group"]) end
-                box:SetScript("OnEditFocusLost", function()
-                    CommitPendingRename(true)
-                    RefreshAll()
-                    RefreshSelection()
-                end)
-                box:SetScript("OnEnterPressed", function() box:ClearFocus() end)
-                box:SetScript("OnEscapePressed", function() CommitPendingRename(false); RefreshAll() end)
-                renameActiveEditBox = box
-                box:Show()
-                if not sameBox then box:SetFocus(); box:HighlightText() end
-            end
-            for index = #bars + 1, #row.icons do row.icons[index]:Hide() end
-            for index, bar in ipairs(bars) do
-                M.NormalizeBar(bar)
-                local button = AcquireBarIcon(row, index)
-                button:ClearAllPoints()
-                button:SetPoint("TOPLEFT", STRIP_PAD + ICON_SIZE + ICON_GAP + ((index - 1) % columns) * (ICON_SIZE + ICON_GAP),
-                    -STRIP_PAD - math.floor((index - 1) / columns) * (ICON_SIZE + ICON_GAP))
-                button:SetSize(ICON_SIZE, ICON_SIZE)
-                button.icon:SetTexture((bar.spellID and GetSpellTexture(bar.spellID)) or 134400)
-                CDM_C.ApplyIconTexCoord(button.icon, CDM_C.GetEffectiveZoomAmount())
-                local selected = selectedBar == bar
-                if selected then
-                    selectedIconTop = offset + GROUP_TITLE_H + STRIP_PAD
-                        + math.floor((index - 1) / columns) * (ICON_SIZE + ICON_GAP)
-                end
-                button:SetBackdropBorderColor(selected and 1 or 0.08, selected and 0.82 or 0.08, selected and 0 or 0.08, 1)
-                button.badge:SetText(bar.barType == M.TYPE_STACK and "|cff88bbffS|r" or "")
-                button:SetScript("OnClick", function(_, mouseButton)
-                    if mouseButton == "RightButton" then ShowBarMenu(button, bar); return end
-                    CommitPendingRename(true)
-                    selectedBar, selectedBarGroupIndex = bar, groupIndex
-                    selectedGroupIndex, browserGroupIndex = nil, groupIndex
-                    RefreshAll()
-                    ShowBarSettings(bar, groupIndex)
-                end)
-                button:SetScript("OnEnter", function(self)
-                    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-                    if bar.spellID then GameTooltip:SetSpellByID(bar.spellID) else GameTooltip:SetText(bar.name or L["Unknown"]) end
-                    GameTooltip:AddLine(bar.barType == M.TYPE_STACK and L["Stack Bar"] or L["Timer Bar"], 0.7, 0.7, 0.7)
-                    GameTooltip:Show()
-                end)
-                button:SetScript("OnLeave", function() GameTooltip:Hide() end)
-                button:SetScript("OnDragStart", function() GameTooltip:Hide(); StartDrag(bar) end)
-                button:SetScript("OnDragStop", function() EndDrag() end)
-            end
-            x = x + stripWidth + GROUP_GAP
-            rowHeight = math.max(rowHeight, row:GetHeight())
+            row.background:SetColorTexture(0.05, 0.05, 0.055, bar and 0 or 0.95)
+            row.expand:SetShown(not bar)
+            row.icon:SetShown(isBar)
+            row.title:SetPoint("LEFT", bar and Shared.SPELL_ROW_PAD + Shared.SPELL_ICON_SIZE + 6 or 24, 0)
+            row.title:SetFontObject(bar and "CDM_Font12" or "CDM_Font14")
+            if active then revealTop, revealBottom = height, height + rowHeight end
+            if bar and not active then UI.SetTextSubtle(row.title) else UI.SetTextWhite(row.title) end
+            height = height + rowHeight
+            row:Show()
+            return row
         end
-        local height = math.max(1, offset + rowHeight)
+
+        groupList:SetWidth(math.max(1, groupScroll:GetWidth() - 4))
+        for index, group in ipairs(GetGroups()) do
+            local bars = group.bars or {}
+            local header = Bind(index)
+            header.title:SetText(group.name or L["BAR"] .. index)
+            header.chevron.SetExpanded(not collapsed[group])
+            if not collapsed[group] then
+                for slot, bar in ipairs(bars) do
+                    M.NormalizeBar(bar)
+                    local row = Bind(index, bar, slot)
+                    row.title:SetText(BarName(bar))
+                    row.icon:SetTexture((bar.spellID and GetSpellTexture(bar.spellID)) or 134400)
+                    CDM_C.ApplyIconTexCoord(row.icon, CDM_C.GetEffectiveZoomAmount())
+                end
+            end
+        end
+        for i = n + 1, #rows do
+            rows[i]:Hide()
+            rows[i].bar = nil
+        end
+        height = math.max(1, height)
+        local visible = math.min(math.max(1, browserFrame:GetHeight()), height)
         groupList:SetHeight(height)
-        browserFrame:SetHeight(math.min(BROWSER_MAX_H, height))
-        local active = groupRows[renameActiveGroupIndex or browserGroupIndex or 1]
-        if selectedIconTop and not renameActiveGroupIndex then
-            local scroll, viewHeight = groupScroll:GetVerticalScroll(), browserFrame:GetHeight()
-            if selectedIconTop < scroll then
-                groupScroll:SetVerticalScroll(selectedIconTop)
-            elseif selectedIconTop + ICON_SIZE > scroll + viewHeight then
-                groupScroll:SetVerticalScroll(selectedIconTop + ICON_SIZE - viewHeight)
-            end
-        elseif active then
-            RevealGroup(active)
+        local offset = math.min(groupScroll:GetVerticalScroll(), height - visible)
+        if revealTop and not keepScroll then
+            offset = math.max(revealBottom - visible, math.min(offset, revealTop))
         end
+        groupScroll:SetVerticalScroll(offset)
     end
 
     RefreshAll = function()
@@ -1445,8 +1452,19 @@ local function CreateBarsTab(page)
         end
         if not browserGroupIndex or not groups[browserGroupIndex] then
             browserGroupIndex = 1
-            if not selectedBar then selectedGroupIndex = 1 end
+            if not selectedBar then
+                selectedGroupIndex = 1
+                for index, group in ipairs(groups) do
+                    if group.bars and group.bars[1] then
+                        selectedBar, selectedBarGroupIndex = group.bars[1], index
+                        selectedGroupIndex, browserGroupIndex = nil, index
+                        break
+                    end
+                end
+            end
         end
+        local group = groups[browserGroupIndex]
+        title:SetText(selectedBar and BarName(selectedBar) or group and group.name or L["Group"])
         BuildBrowser()
         if preview:IsShown() then preview:Refresh() end
     end
@@ -1461,8 +1479,9 @@ local function CreateBarsTab(page)
     page:SetScript("OnMouseUp", function() EndDrag() end)
 
     page:HookScript("OnHide", function()
-        CommitPendingRename(true)
-        if addBarPopup then addBarPopup:Hide() end
+        if renameBox then renameBox:ClearFocus() end
+        FinishNaming(false)
+        ClosePicker()
         StaticPopup_Hide("CDM_CONFIRM_DELETE_BARGROUP")
         StaticPopupDialogs["CDM_CONFIRM_DELETE_BARGROUP"]._pendingDelete = nil
         GameTooltip:Hide()
@@ -1474,7 +1493,8 @@ local function CreateBarsTab(page)
         local spec = GetSpecialization()
         local newSpecID = spec and GetSpecializationInfo(spec) or nil
         if newSpecID ~= currentSpecID or CDM.db ~= currentDB then
-            CommitPendingRename(false)
+            FinishNaming(false)
+            copiedStyle = nil
             currentSpecID = newSpecID
             currentDB = CDM.db
             selectedGroupIndex = nil
