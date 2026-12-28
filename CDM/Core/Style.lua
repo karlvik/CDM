@@ -18,6 +18,7 @@ local canaccessvalue = canaccessvalue
 local select = select
 local ipairs = ipairs
 local ReadCooldown = C_Spell.GetSpellCooldown
+local GetSpellCharges = C_Spell.GetSpellCharges
 local GetSpellCooldownDuration = C_Spell.GetSpellCooldownDuration
 local GetSpellChargeDuration = C_Spell.GetSpellChargeDuration
 local GetConfigValue = CDM_C.GetConfigValue
@@ -335,7 +336,6 @@ local function RefreshStyleCache()
     cdFontBuff:SetFont(styleCache.fontPath, Pixel.FontSize(styleCache.buffCooldownFontSize), styleCache.textFontOutline)
 
     styleCache.cooldownDecimalThreshold = CfgValue(db, defaults, "cooldownDecimalThreshold")
-    styleCache.cooldownColorThresholdEnabled = CfgValue(db, defaults, "cooldownColorThresholdEnabled")
     styleCache.cooldownColorThreshold = CfgValue(db, defaults, "cooldownColorThreshold")
     styleCache.cooldownColorThresholdColor = CfgValue(db, defaults, "cooldownColorThresholdColor")
 
@@ -414,19 +414,110 @@ end
 local function GetCastSpellID(frame)
     if not frame then return nil end
     local info = frame.cooldownInfo
-    if not info then return nil end
-    local id = info.overrideSpellID or info.spellID
+    if IsSecretValue(info) or not info then return nil end
+    local id = info.overrideSpellID
+    if not IsSafeNumber(id) then id = info.spellID end
     return IsSafeNumber(id) and id or nil
 end
 
-local function WriteOverrideDesat(frame, spellID, cdInfo)
-    local fd = GetFrameData(frame)
-    if fd.cdmCooldownMirror then
-        frame.Icon:SetDesaturation(fd.mirrorDesaturated and 1 or 0)
+local chargeAlphaCurve
+local function SetChargeAlpha(widget, value)
+    if not IsSecretValue(value) then
+        widget:SetAlpha((value == 0 or value == "0") and 0 or 1)
         return
     end
-    local hasChargeSource = frame.HasVisualDataSource_Charges
-        and frame:HasVisualDataSource_Charges() or false
+    -- SetAlpha accepts the color channel, not the restricted scalar itself.
+    if not chargeAlphaCurve then
+        chargeAlphaCurve = C_CurveUtil.CreateColorCurve()
+        chargeAlphaCurve:SetType(Enum.LuaCurveType.Step)
+        chargeAlphaCurve:AddPoint(0, CreateColor(1, 1, 1, 0))
+        chargeAlphaCurve:AddPoint(1, CreateColor(1, 1, 1, 1))
+    end
+    widget:SetAlpha(chargeAlphaCurve:Evaluate(value).a)
+end
+
+local function UpdateChargeAlpha(frame, text, value)
+    if CDM.db.hideZeroCharges == false then
+        text:SetAlpha(1)
+        return
+    end
+    if IsSecretValue(value) then
+        -- Custom trackers can also display item counts on this label.
+        local spellID = GetCastSpellID(frame)
+        local charges = spellID and GetSpellCharges(spellID)
+        if IsSecretValue(charges) or not charges then
+            text:SetAlpha(1)
+            return
+        end
+        value = charges.currentCharges
+    end
+    SetChargeAlpha(text, value)
+end
+
+local function RefreshViewerChargeAlpha(frame)
+    if not CDM.CanAccessViewerObject(frame) then return end
+    local holder = frame.ChargeCount
+    if not holder or not holder.Current then return end
+    if CDM.db.hideZeroCharges == false then
+        holder:SetAlpha(1)
+        return
+    end
+    -- A refresh can clear the cache before replacing the old label.
+    -- Keep its alpha until the viewer supplies the next count.
+    local value = frame.cooldownChargesCount
+    if IsSecretValue(value) then
+        local info = frame.cachedSpellChargeInfo
+        if IsSecretValue(info) then return end
+        if not info or (not IsSecretValue(info.maxCharges) and info.maxCharges and info.maxCharges <= 1) then
+            -- A pooled item can switch to a cast count, which Blizzard
+            -- hides at zero itself. An empty cache is not a switch.
+            local casts = frame.cachedSpellCastCount
+            if IsSecretValue(casts) or (IsSafeNumber(casts) and casts > 0) then
+                holder:SetAlpha(1)
+            end
+            return
+        end
+    elseif value == nil then
+        return
+    end
+    -- Keep the visibility independent of font and text color updates.
+    SetChargeAlpha(holder, value)
+end
+
+local function StyleChargeCount(frame, frameData, text)
+    if CDM.is122 and frame.RefreshSpellChargeInfo then
+        if not frameData.cdmChargeTextHooked then
+            frameData.cdmChargeTextHooked = true
+            hooksecurefunc(frame, "RefreshSpellChargeInfo", RefreshViewerChargeAlpha)
+        end
+        RefreshViewerChargeAlpha(frame)
+        text:SetIgnoreParentScale(true)
+        return
+    end
+    if not frameData.cdmChargeTextHooked then
+        frameData.cdmChargeTextHooked = true
+        hooksecurefunc(text, "SetText", function(self, value)
+            if CDM.is122 then
+                UpdateChargeAlpha(frame, self, value)
+            elseif CDM.db.hideZeroCharges ~= false and type(value) == "number" and C_StringUtil and C_StringUtil.TruncateWhenZero then
+                self:SetText(C_StringUtil.TruncateWhenZero(value))
+            end
+        end)
+    end
+    if CDM.is122 then
+        UpdateChargeAlpha(frame, text, frame.cooldownChargesCount)
+    elseif frame.RefreshSpellChargeInfo then
+        -- Legacy clients blank the string itself. Reapply the cached count
+        -- when the setting changes without waiting for another charge event.
+        local count = frame.cooldownChargesCount
+        if IsSecretValue(count) or type(count) == "number" then text:SetText(count) end
+    end
+    text:SetIgnoreParentScale(true)
+end
+
+local function WriteOverrideDesat(frame, spellID, cdInfo)
+    local hasChargeSource = frame.HasVisualDataSource_Charges and frame:HasVisualDataSource_Charges()
+    if IsSecretValue(hasChargeSource) then return end
     local desatValue = 0
     if not hasChargeSource and spellID then
         local info = cdInfo or GetSpellCooldown(spellID)
@@ -466,8 +557,7 @@ local function ApplyAuraOverlayActive(frame, frameData, entry)
     frame.Cooldown:SetReverse(not entry.auraDefaultStyle)
     frame.Cooldown:SetAlpha(1)
     frameData.cdmInternalWrite = true
-    -- The mirror has already selected a duration object or an aura slot.
-    if not frameData.cdmCooldownMirror then WriteLinkedAuraTime(frame, frame.Cooldown) end
+    WriteLinkedAuraTime(frame, frame.Cooldown)
     frame.Cooldown:SetUseAuraDisplayTime(true)
     frame.Cooldown:SetDrawSwipe(true)
     frameData.cdmInternalWrite = false
@@ -612,14 +702,27 @@ local function SyncStateGlow(frame, frameData, entry, spellID, cdInfo)
     end
 end
 
-local STATE_GLOW_VIEWERS = { VIEWERS.ESSENTIAL, VIEWERS.UTILITY }
+local COOLDOWN_VIEWERS = { VIEWERS.ESSENTIAL, VIEWERS.UTILITY }
+
+function CDM.RefreshViewerChargeAlphas()
+    for _, name in ipairs(COOLDOWN_VIEWERS) do
+        local viewer = _G[name]
+        if viewer and viewer.itemFramePool then
+            for frame in CDM.EnumerateViewerFrames(viewer) do
+                if frame.RefreshSpellChargeInfo and GetFrameData(frame).cdmChargeTextHooked then
+                    RefreshViewerChargeAlpha(frame)
+                end
+            end
+        end
+    end
+end
 
 local function RefreshStateGlowForAllFrames()
     local set = CDM._stateGlowCooldownIDs
     if not set or not next(set) then return end
 
     local map = CDM._auraOverlayEnabled
-    for _, vName in ipairs(STATE_GLOW_VIEWERS) do
+    for _, vName in ipairs(COOLDOWN_VIEWERS) do
         local viewer = _G[vName]
         if viewer and viewer.itemFramePool then
             for frame in CDM.EnumerateViewerFrames(viewer) do
@@ -665,7 +768,7 @@ function CDM:ApplyAuraOverride(frame, cachedEntry)
         ApplyAuraOverlayInactive(frame, frameData)
     else
         ClearAuraOverlay(frame, frameData)
-        if not frameData.cdmCooldownMirror then cdInfo = GetSpellCooldown(spellID) end
+        cdInfo = GetSpellCooldown(spellID)
         WriteOverrideDesat(frame, spellID, cdInfo)
     end
 
@@ -994,17 +1097,7 @@ function CDM:ApplyStyle(frame, vName, forceUpdate)
             end
 
             local chargeText = frame.ChargeCount and frame.ChargeCount.Current
-            if chargeText then
-                if not frameData.cdmChargeTextHooked then
-                    frameData.cdmChargeTextHooked = true
-                    hooksecurefunc(chargeText, "SetText", function(self, value)
-                        if type(value) == "number" and C_StringUtil and C_StringUtil.TruncateWhenZero then
-                            self:SetText(C_StringUtil.TruncateWhenZero(value))
-                        end
-                    end)
-                end
-                chargeText:SetIgnoreParentScale(true)
-            end
+            if chargeText then StyleChargeCount(frame, frameData, chargeText) end
         end
 
         if isBuff then
@@ -1221,7 +1314,7 @@ function CDM:ApplyStyle(frame, vName, forceUpdate)
     if desc and desc.hasOverride then
         if fullUpdate then
             local iconTex = frame.Icon
-            if iconTex and not frameData.cdmCooldownMirror and not frameData.cdmDesatHooked then
+            if iconTex and not frameData.cdmDesatHooked then
                 frameData.cdmDesatHooked = true
                 hooksecurefunc(iconTex, "SetDesaturated", function()
                     if not CDM.CanAccessViewerObject(frame) then return end
@@ -1274,7 +1367,7 @@ function CDM:ApplyStyle(frame, vName, forceUpdate)
             end
 
             local cd = frame.Cooldown
-            if cd and not frameData.cdmCooldownMirror and not frameData.cdmCooldownHooked then
+            if cd and not frameData.cdmCooldownHooked then
                 frameData.cdmCooldownHooked = true
 
                 -- Blizzard rewrites the spell cooldown on every refresh; while the

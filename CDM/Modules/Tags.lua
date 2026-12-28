@@ -217,13 +217,17 @@ function TAGS:UpdateTagText(textFrame)
 
     local current = GetCurrentPower(textFrame.powerType)
 
-    if current == nil then current = 0 end
     local isSecret = IsSecret(current)
+    if not isSecret and current == nil then current = 0 end
     if isSecret or IsSecret(textFrame._lastDisplayValue) or textFrame._lastDisplayValue ~= current then
         -- A secret may go directly to a text widget, never into the public cache.
         if isSecret then textFrame._lastDisplayValue = nil else textFrame._lastDisplayValue = current end
         if textFrame.powerType == "Stagger" or textFrame.powerType == "SoulFragments" or textFrame.powerType == "DevourerSoulFragments" or textFrame.powerType == "Ironfur" or textFrame.powerType == "IgnorePain" or textFrame.powerType == "MaelstromWeapon" or textFrame.powerType == "TipOfTheSpear" then
-            textFrame.text:SetText(TruncateWhenZero(current))
+            if CDM.is122 and isSecret then
+                textFrame.text:SetText(current)
+            else
+                textFrame.text:SetText(TruncateWhenZero(current))
+            end
         elseif textFrame.powerType == PowerTypeMana then
             if CDM:GetBarSetting("Mana", "displayAsPercent") then
                 local pct = UnitPowerPercent("player", PowerTypeMana, false, ScaleTo100)

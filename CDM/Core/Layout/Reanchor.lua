@@ -539,7 +539,6 @@ local function RunReanchor()
     local inEditMode = activeSelf.isEditModeActive or (editModeFrame and editModeFrame:IsShown())
 
     ResetReanchorTempTables()
-    if CDM.useCooldownMirrors then CDM.SyncCooldownMirrors(activeViewer) end
     CollectFramesForReanchor(activeViewer, activeVName, inEditMode)
 
     if activeVName == VIEWERS.ESSENTIAL then
@@ -584,7 +583,7 @@ local function RunReanchor()
         PublishUngroupedAnchorFrames(VIEWERS.BUFF, tempBuff)
         local essentialViewer = _G[VIEWERS.ESSENTIAL]
         if essentialViewer then
-            if InCombatLockdown() and not CDM.useCooldownMirrors then
+            if InCombatLockdown() then
                 CDM.combatDirtyViewers[VIEWERS.ESSENTIAL] = true
             else
                 activeSelf:ForceReanchor(essentialViewer)
@@ -594,7 +593,6 @@ local function RunReanchor()
     elseif activeVName == VIEWERS.BUFF_BAR then
         activeSelf:PositionBuffBarFrames(activeViewer, activeVName)
     end
-    if CDM.useCooldownMirrors then CDM.PaintCooldownMirrors(activeViewer) end
     if activeSelf.RefreshBuffReplacementSlots then activeSelf:RefreshBuffReplacementSlots() end
     if CDM.QueueAuraPositions then CDM.QueueAuraPositions() end
 end

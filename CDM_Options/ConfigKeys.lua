@@ -74,9 +74,9 @@ ns.ConfigKeys = {
                 "cooldownFontSize",
                 "cooldownColor",
                 "cooldownDecimalThreshold",
-                "cooldownColorThresholdEnabled",
                 "cooldownColorThreshold",
                 "cooldownColorThresholdColor",
+                "hideZeroCharges",
                 "essRow2CooldownFontSize",
                 "utilityCooldownFontSize",
                 "chargeFontSize",
@@ -144,7 +144,6 @@ ns.ConfigKeys = {
         resources = {
             label = "Resource Bar Settings",
             keys = {
-                "resourcesEnabled",
                 "resourceBarSettings",
                 "resourceGroupSettings",
                 "unifiedBorder",

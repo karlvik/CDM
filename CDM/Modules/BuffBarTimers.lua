@@ -13,6 +13,7 @@ local Snap = Pixel.Snap
 local InCombatLockdown = InCombatLockdown
 local issecretvalue = issecretvalue
 local GetTime = GetTime
+local GetTotemDuration = GetTotemDuration
 local math_floor = math.floor
 local math_ceil = math.ceil
 local math_max = math.max
@@ -367,7 +368,6 @@ local blizzFS = setmetatable({}, { __mode = "k" })
 
 local function GetBlizzBarFontStrings(blizzBar)
     if not blizzBar then return nil, nil end
-    if CDM.useCooldownMirrors then return blizzBar.Name, blizzBar.Duration end
     local cached = blizzFS[blizzBar]
     if cached then
         return cached.nameFS or nil, cached.timerFS or nil
@@ -579,7 +579,7 @@ local BuildStackLayers, BuildTicks, ReleaseStackLayers, ReleaseTicks
 local AnchorStackOverlays
 
 local function StyleSpark(bar, cfg, height)
-    local fd = CDM.useCooldownMirrors and CDM.GetFrameData(bar)
+    local fd = CDM.is122 and CDM.GetFrameData(bar)
     local slotOwnsSpark = fd and fd.fillBound
     bar._spark:SetShown(cfg.showSpark == true and not slotOwnsSpark)
     if cfg.showSpark ~= true then return end
@@ -636,7 +636,7 @@ local function StyleBar(bar, cfg, offsetAccum, grow, host)
     local texture = ResolveTexture(cfg.texture)
     sb:SetStatusBarTexture(texture)
     bar._timerEnd, bar._totemTimer = nil, nil
-    if CDM.useCooldownMirrors and cfg.barType ~= M.TYPE_STACK then
+    if CDM.is122 and cfg.barType ~= M.TYPE_STACK then
         Pixel.DisableTextureSnap(sb:GetStatusBarTexture())
     end
     local bc = cfg.barColor
@@ -736,7 +736,7 @@ end
 local function MirrorFill(sb, blizzBar)
     local lo, hi = blizzBar:GetMinMaxValues()
     local value = blizzBar:GetValue()
-    if CDM.useCooldownMirrors and (IsSecret(lo) or IsSecret(hi) or IsSecret(value)) then return end
+    if CDM.is122 and (IsSecret(lo) or IsSecret(hi) or IsSecret(value)) then return end
     sb:SetMinMaxValues(lo, hi)
     sb:SetValue(value)
 end
@@ -910,7 +910,7 @@ local function UpdateIconAndName(bar, cfg, blzChild, blizzBar)
     if (cfg.iconPosition or "LEFT") ~= "HIDDEN" and ic then
         local wrote = false
         local blizzIcon = blzChild and (blzChild.Icon or (blzChild.Bar and blzChild.Bar.Icon))
-        if CDM.useCooldownMirrors and blizzIcon then blizzIcon = blizzIcon.Icon or blizzIcon end
+        if CDM.is122 and blizzIcon then blizzIcon = blizzIcon.Icon or blizzIcon end
         if blizzIcon and blizzIcon.GetTexture then
             local ok, t = pcall(blizzIcon.GetTexture, blizzIcon)
             if ok and not IsSecret(t) and t then
@@ -1068,13 +1068,13 @@ end
 --   unreadable (plain bool) -- up, but the count cannot be read
 local function ReadStackCount(bar, cfg, blzChild, fbAura, isActive)
     local auraData = fbAura
-    if CDM.useCooldownMirrors and blzChild and isActive then
+    if CDM.is122 and blzChild and isActive then
         local cached = blzChild.auraDataCached
         if IsSecret(cached) then return true, nil, true end
         if cached then
             -- A restricted instance ID does not imply a restricted count.
             auraData = cached
-        elseif IsSecret(blzChild.auraInstanceID) or CDM.GetFrameData(blzChild).engineAura then
+        elseif IsSecret(blzChild.auraInstanceID) then
             return true, nil, true
         end
     end
@@ -1095,7 +1095,7 @@ local function ReadStackCount(bar, cfg, blzChild, fbAura, isActive)
 
     if IsSecret(auraData) then return true, nil, true end
     local apps = auraData.applications
-    if CDM.useCooldownMirrors and IsSecret(apps) then return true, nil, true end
+    if CDM.is122 and IsSecret(apps) then return true, nil, true end
     -- Blizzard OMITS applications entirely at a single stack. Without this
     -- every one-stack aura would render as an empty bar.
     if apps == nil then return true, 1, false end
@@ -1198,7 +1198,7 @@ local function UseEngine(bar, cfg, source, enabled)
     CDM.QueueAuraRender(bar)
 end
 
-local function RenderMirrorTimer(bar, cfg, ctx)
+local function RenderAuraTimer(bar, cfg, ctx)
     local blzChild, blizzBar, fbAura = ctx.blzChild, ctx.blizzBar, ctx.fbAura
     local native = ctx.isActive and blzChild
     local aura = fbAura
@@ -1210,7 +1210,7 @@ local function RenderMirrorTimer(bar, cfg, ctx)
         and type(aura.expirationTime) == "number" and aura.duration > 0 and aura.expirationTime > 0
     local knownAura = info and (info.selfAura == true or (info.selfAura == false and info.hasAura == true))
     local restricted = hidden or (native and not timed and
-        (CDM.GetFrameData(native).engineAura or IsSecret(native.auraInstanceID)))
+        IsSecret(native.auraInstanceID))
     -- Keep a known aura on one binding across combat transitions. Totems
     -- have no aura slot and must retain their native timer.
     local request = not (native and native.totemData) and (restricted or (timed and knownAura))
@@ -1280,7 +1280,7 @@ end
 
 Renderers[M.TYPE_TIMER] = function(bar, cfg, ctx)
     local blzChild, blizzBar, fbAura = ctx.blzChild, ctx.blizzBar, ctx.fbAura
-    if CDM.useCooldownMirrors and RenderMirrorTimer(bar, cfg, ctx) then return true end
+    if CDM.is122 and RenderAuraTimer(bar, cfg, ctx) then return true end
     if bar._engineOwnsTimer or cfg.showDuration == false then
         bar._timerText:Hide()
     end
@@ -1289,8 +1289,9 @@ Renderers[M.TYPE_TIMER] = function(bar, cfg, ctx)
         if not bar:IsShown() then bar:Show() end
         local sb = bar._bar
 
-        local totem = CDM.useCooldownMirrors and blzChild and blzChild.totemData
-            and CDM.GetFrameData(blzChild).totemTimer
+        local data = CDM.is122 and blzChild and blzChild.totemData
+        local slot = not IsSecret(data) and data and data.slot
+        local totem = not IsSecret(slot) and type(slot) == "number" and GetTotemDuration and GetTotemDuration(slot)
         if totem then
             if bar._totemTimer ~= totem then
                 sb:SetMinMaxValues(0, 1)
@@ -1374,7 +1375,7 @@ Renderers[M.TYPE_STACK] = function(bar, cfg, ctx)
     local tracking, count, unreadable =
         ReadStackCount(bar, cfg, blzChild, fbAura, ctx.isActive)
 
-    if CDM.useCooldownMirrors then
+    if CDM.is122 then
         local engine = tracking and unreadable == true
         UseEngine(bar, cfg, ctx.isActive and blzChild or nil, engine)
         local ownsFill = engine and CDM.GetFrameData(bar).fillBound == true
@@ -1591,7 +1592,7 @@ local function Rebuild()
         -- spellID check covers the SAME bar being retargeted at a new spell,
         -- which leaves the table identity unchanged.
         local rebound = bar._boundCfg ~= cfg or bar._boundSID ~= cfg.spellID
-        if CDM.useCooldownMirrors and (rebound or bar._boundType ~= cfg.barType) then
+        if CDM.is122 and (rebound or bar._boundType ~= cfg.barType) then
             UseEngine(bar, cfg, nil, false)
             bar._boundType = cfg.barType
         end
@@ -1642,7 +1643,7 @@ local function Rebuild()
         local bar = barFrames[i]
         if bar then
             bar:Hide()
-            if CDM.useCooldownMirrors then UseEngine(bar, nil, nil, false) end
+            if CDM.is122 then UseEngine(bar, nil, nil, false) end
             bar._engBtn, bar._engFS = nil, nil
             bar._engineOwnsTimer = nil
             -- Clear the pairing too: if this slot is reused later the identity
@@ -1746,7 +1747,7 @@ end, 55, { "BUFF_DATA", "LAYOUT", "STYLE", "CONSTANTS" })
 
 -- Composition edges: retire the assignment memo and wake the sleeper.
 CDM:RegisterEvent("UNIT_AURA", function(_, unit)
-    if unit ~= "player" and not (CDM.useCooldownMirrors and unit == "target") then return end
+    if unit ~= "player" and not (CDM.is122 and unit == "target") then return end
     assignDirty = true
     Wake()
 end)

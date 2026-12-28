@@ -24,7 +24,9 @@ local function Finish(s, row, depth, started, ok, ...)
     local elapsed = math.max(0, clock() - started)
     row.calls = row.calls + 1
     row.total = row.total + elapsed
-    row.peak = math.max(row.peak, elapsed)
+    if elapsed > row.peak then
+        row.peak, row.peakAt = elapsed, started - s.start
+    end
     row.self = row.self + math.max(0, elapsed - s.children[depth])
     s.depth = depth - 1
     if depth > 1 then
@@ -103,9 +105,11 @@ local function Report()
     local s = session
     if not s then return end
     local seconds = math.max(0.001, (s.stop or clock()) - s.start)
+    local version = C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata("CDM", "Version")
+    local _, build, _, interface = GetBuildInfo()
     local lines = {
-        format(L["CDM performance | %s | %.2f seconds | build %s"], s.stop and L["Stopped"] or L["Running"],
-            seconds, tostring(select(4, GetBuildInfo()))),
+        format(L["CDM %s | %s | %.2f seconds | build %s | interface %s"], version or "?",
+            s.stop and L["Stopped"] or L["Running"], seconds, build or "?", tostring(interface)),
         L["Instrumented wall time only. Average and peak include nested calls. Self excludes measured children."],
     }
     if s.before and s.after then
@@ -134,11 +138,11 @@ local function Report()
     for _, pair in ipairs(totals) do
         lines[#lines+1] = format("%s   %.3f", pair[1], pair[2]*1000/seconds)
     end
-    lines[#lines+1] = L["Function   calls   calls/s   self ms/s   total ms   avg ms   peak ms   errors"]
+    lines[#lines+1] = L["Function   calls   calls/s   self ms/s   total ms   avg ms   peak ms   errors   peak start (s)"]
     for _, r in ipairs(rows) do
-        lines[#lines+1] = format("%s   %d   %.2f   %.3f   %.3f   %.4f   %.4f   %d",
+        lines[#lines+1] = format("%s   %d   %.2f   %.3f   %.3f   %.4f   %.4f   %d   %.3f",
             r.name, r.calls, r.calls/seconds, r.self*1000/seconds, r.total*1000,
-            r.total*1000/r.calls, r.peak*1000, r.errors)
+            r.total*1000/r.calls, r.peak*1000, r.errors, r.peakAt or 0)
     end
     local keys = {}
     for key in pairs(s.counts) do keys[#keys+1] = key end
@@ -151,6 +155,12 @@ local function Report()
     return table.concat(lines, "\n")
 end
 
+local function SetTitle(frame, text)
+    local title = frame.TitleText or frame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    if not frame.TitleText then title:SetPoint("TOP", 0, -5) end
+    title:SetText(text)
+end
+
 local window, editor, scroll
 local function ShowReport()
     local report = Report()
@@ -161,9 +171,7 @@ local function ShowReport()
         window:SetSize(math.min(780, UIParent:GetWidth()-40), math.min(540, UIParent:GetHeight()-40))
         window:SetPoint("CENTER")
         window:SetFrameStrata("DIALOG")
-        local title = window.TitleText or window:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-        if not window.TitleText then title:SetPoint("TOP", 0, -5) end
-        title:SetText(L["CDM performance — Ctrl+A then Ctrl+C to copy"])
+        SetTitle(window, L["CDM performance — Ctrl+A then Ctrl+C to copy"])
         tinsert(UISpecialFrames, window:GetName())
         scroll = CreateFrame("ScrollFrame", nil, window, "UIPanelScrollFrameTemplate")
         scroll:SetPoint("TOPLEFT", 16, -36)
@@ -185,7 +193,118 @@ local function ShowReport()
     scroll:SetVerticalScroll(0)
 end
 
-local commands = {start=Start, stop=Stop, reset=Reset, report=ShowReport}
+local monitor, status, recent, average, hottest, slowest, details
+local startButton, stopButton, exportButton
+local lastTime, lastTotal
+
+local function DrawMonitor()
+    local s = session
+    local running = s and not s.stop
+    startButton:SetEnabled(not running)
+    stopButton:SetEnabled(running or false)
+    exportButton:SetEnabled(s ~= nil)
+    if not s then
+        status:SetText(L["Ready"])
+        recent:SetText("-")
+        average:SetText("-")
+        hottest:SetText("-")
+        slowest:SetText("-")
+        details:SetText(L["Start a capture, then reproduce the slowdown."])
+        return
+    end
+
+    local now = s.stop or clock()
+    local seconds = math.max(0.001, now - s.start)
+    local total, errors, hot, peak = 0, 0
+    for _, row in pairs(s.rows) do
+        total = total + row.self
+        errors = errors + row.errors
+        if not hot or row.self > hot.self then hot = row end
+        if not peak or row.peak > peak.peak then peak = row end
+    end
+    status:SetText(format("%s  %.1f s", running and ("|cff66ee99" .. L["Running"] .. "|r") or L["Stopped"], seconds))
+    if running and now > lastTime then
+        recent:SetText(format(L["%.2f ms/s"], (total - lastTotal)*1000/(now - lastTime)))
+        lastTime, lastTotal = now, total
+    else
+        recent:SetText("-")
+    end
+    average:SetText(format(L["%.2f ms/s"], total*1000/seconds))
+    hottest:SetText(hot and format(L["%s  %.2f ms/s"], hot.name, hot.self*1000/seconds) or "-")
+    slowest:SetText(peak and format(L["%s  %.2f ms"], peak.name, peak.peak*1000) or "-")
+    local info = format(L["Errors: %d"], errors)
+    if s.after and s.before then
+        info = info .. format(L["    Memory: %+.1f KiB"], s.after - s.before)
+    elseif running then
+        info = info .. L["    Closing stops the capture."]
+    end
+    details:SetText(info)
+end
+
+local function UpdateMonitor()
+    if clock() - lastTime >= 0.5 then DrawMonitor() end
+end
+
+local function SyncMonitor()
+    if not monitor or not monitor:IsShown() then return end
+    local running = session and not session.stop
+    if running then lastTime, lastTotal = session.start, 0 end
+    monitor:SetScript("OnUpdate", running and UpdateMonitor or nil)
+    DrawMonitor()
+end
+
+local function ShowMonitor()
+    if not monitor then
+        monitor = CreateFrame("Frame", "CDM_PerformanceMonitor", UIParent, "BasicFrameTemplateWithInset")
+        monitor:SetSize(428, 230)
+        monitor:SetPoint("CENTER")
+        monitor:SetFrameStrata("DIALOG")
+        SetTitle(monitor, L["CDM performance"])
+        monitor:SetMovable(true)
+        monitor:SetClampedToScreen(true)
+        monitor:EnableMouse(true)
+        monitor:RegisterForDrag("LeftButton")
+        monitor:SetScript("OnDragStart", monitor.StartMoving)
+        monitor:SetScript("OnDragStop", monitor.StopMovingOrSizing)
+        monitor:SetScript("OnHide", function(self)
+            self:SetScript("OnUpdate", nil)
+            if session and not session.stop then print("|cffffd200CDM|r " .. Stop()) end
+        end)
+        tinsert(UISpecialFrames, monitor:GetName())
+
+        local function Row(y, label)
+            local caption = monitor:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+            caption:SetPoint("TOPLEFT", 18, y)
+            caption:SetText(label)
+            local value = monitor:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+            value:SetPoint("TOPRIGHT", -18, y)
+            return value
+        end
+        status = Row(-38, L["Capture"])
+        recent = Row(-62, L["Recent"])
+        average = Row(-86, L["Average"])
+        hottest = Row(-110, L["Most self time"])
+        slowest = Row(-134, L["Slowest call"])
+        details = monitor:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        details:SetPoint("TOP", 0, -162)
+
+        local function Button(x, label, action)
+            local button = CreateFrame("Button", nil, monitor, "UIPanelButtonTemplate")
+            button:SetPoint("BOTTOM", x, 14)
+            button:SetSize(126, 26)
+            button:SetText(label)
+            button:SetScript("OnClick", function() CDM.PerfCommand(action) end)
+            return button
+        end
+        startButton = Button(-133, L["Start"], "perf start")
+        stopButton = Button(0, L["Stop"], "perf stop")
+        exportButton = Button(133, L["Export"], "perf report")
+    end
+    monitor:Show()
+    SyncMonitor()
+end
+
+local commands = {[""]=ShowMonitor, start=Start, stop=Stop, reset=Reset, report=ShowReport, export=ShowReport}
 function CDM.PerfCommand(message)
     local key, action = (message or ""):lower():match("^%s*(%S+)%s*(.-)%s*$")
     if key ~= "perf" then return false end
@@ -193,9 +312,10 @@ function CDM.PerfCommand(message)
     local fn = commands[action]
     if fn then
         local text = fn()
+        if fn == Start or fn == Stop or fn == Reset then SyncMonitor() end
         if text then print("|cffffd200CDM|r " .. text) end
     else
-        print(L["/cedm perf start, stop, report, reset"])
+        print(L["/cedm perf [start, stop, export, report, reset]"])
     end
     return true
 end
@@ -204,7 +324,7 @@ function CDM.SetupPerfMethods()
     CDM.SetupPerfMethods = nil
     CDM.BindRefreshPerf()
     for key, group in pairs({
-        SyncCooldownMirrors="Mirror", PaintCooldownMirrors="Mirror", ApplyStyle="Style", ApplyBarStyle="Style",
+        ApplyStyle="Style", ApplyBarStyle="Style",
         ApplyAuraOverride="Style", ProcessBuffViewerOverrides="Style", UpdateResources="Resources",
         UpdateTrinkets="Trinkets", UpdateCustomCooldowns="CustomCooldowns", UpdateCustomBuffs="CustomBuffs",
         UpdatePlayerCastBar="Cast",

@@ -303,15 +303,6 @@ local function CreateResourcesTab(page, tabId)
     barEnabled:SetWidth(130)
     barEnabled:SetPoint("LEFT", resourceDropdown, "RIGHT", 18, 0)
 
-    local switch = UI.CreateCompactSwitch(page, L["Enable Resources"],
-        function() return CDM.db.resourcesEnabled ~= false end,
-        function(checked)
-            CDM.db.resourcesEnabled = checked
-            API:Refresh("RESOURCES", "LAYOUT")
-        end)
-    switch:SetPoint("TOPRIGHT", page, "TOPRIGHT", -30, -20)
-    page.controls.resourcesEnabled = switch
-
     local rightArea = CreateFrame("Frame", nil, page)
     rightArea:SetPoint("TOPLEFT", LEFT_INSET, -55)
     rightArea:SetPoint("BOTTOMRIGHT", -10, 20)
@@ -536,33 +527,6 @@ local function CreateResourcesTab(page, tabId)
             local essenceHeader = UI.CreateSectionDivider(rc, L["Essence Effects"])
             essenceHeader:SetPoint("TOPLEFT", 0, yOff)
             yOff = yOff - 25
-
-            local dynColorsCB = UI.CreateBrightCheckbox(rc, L["Capped / nearly capped colors"],
-                CDM:GetBarSettingForClass(classKey, barKey, "dynamicColors") ~= false,
-                function(checked)
-                    CDM:SetBarSettingForClass(classKey, barKey, "dynamicColors", checked)
-                    API:Refresh("RESOURCES")
-                    ShowBarSettings(classKey, barKey)
-                end)
-            dynColorsCB:SetPoint("TOPLEFT", 0, yOff)
-            yOff = yOff - 35
-
-            if CDM:GetBarSettingForClass(classKey, barKey, "dynamicColors") ~= false then
-                local near = CreateBarColorPicker(rc, L["Nearly Capped"], classKey, barKey, "nearlyCapColor")
-                near:SetPoint("TOPLEFT", 0, yOff)
-                local cap = CreateBarColorPicker(rc, L["Capped"], classKey, barKey, "capColor", true)
-                cap:SetPoint("TOPLEFT", 280, yOff)
-                yOff = yOff - 32
-            end
-
-            local burstGlowCB = UI.CreateBrightCheckbox(rc, L["Glow on Essence Burst"],
-                CDM:GetBarSettingForClass(classKey, barKey, "essenceBurstGlow") ~= false,
-                function(checked)
-                    CDM:SetBarSettingForClass(classKey, barKey, "essenceBurstGlow", checked)
-                    API:Refresh("RESOURCES")
-                end)
-            burstGlowCB:SetPoint("TOPLEFT", 0, yOff)
-            yOff = yOff - 35
 
             local burstColorCB = UI.CreateBrightCheckbox(rc, L["Change color on Essence Burst"],
                 CDM:GetBarSettingForClass(classKey, barKey, "essenceBurstColorEnabled") == true,
@@ -1024,9 +988,7 @@ local function CreateResourcesTab(page, tabId)
     local notLoadedColor = CreateColor(faint.r, faint.g, faint.b, 1)
 
     -- The runtime's active list covers spec, learned spells and load conditions.
-    -- It is not cleared when resources are disabled, so check that first.
     local function IsBarLoaded(barKey)
-        if CDM.db.resourcesEnabled == false then return false end
         for _, activeKey in ipairs(CDM.activeBarKeys or {}) do
             if activeKey == barKey then return true end
         end

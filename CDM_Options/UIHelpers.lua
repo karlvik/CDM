@@ -1447,7 +1447,7 @@ function UI.GetCastBarAnchorTargets()
         { value = "essential", label = L["Essential Viewer"] },
         { value = "utility", label = L["Utility Viewer"] },
     }
-    if CDM.db.resourcesEnabled ~= false then
+    if CDM:HasEnabledResourceBars() then
         options[#options + 1] = { value = "resources", label = L["Resources"] }
     end
     return options

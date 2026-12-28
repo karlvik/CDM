@@ -113,13 +113,13 @@ local function GetStyle(ov, frameData)
     return style, table.concat(style, ":")
 end
 
-if CDM.useCooldownMirrors then
+if CDM.is122 then
     -- The 12.2 slot owns its text for life. Never poll its binding or
     -- parent an engine subtree to a movable icon.
     local function Update(frame)
-        if not frame.Applications then return end
+        if not CDM.CanAccessViewerObject(frame) or not frame.Applications then return end
         local fd = GetFrameData(frame)
-        if not fd.cdmCooldownMirror then return end
+        if fd.cdmViewerName ~= CDM_C.VIEWERS.BUFF and not fd.cdmCooldownBuffSpellID then return end
         local ov = CDM.ResolveBuffSpellOverrideForFrame(frame, fd)
         local custom = ov and not ov.hideStacks and (ov.stackTextThresholdEnabled or ov.stackTextShowSingle)
         local native = frame.Applications.Applications

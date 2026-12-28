@@ -220,8 +220,7 @@ local function ResolveCastBarAnchor()
     end
 
     if mode == CAST_ANCHOR_RESOURCES then
-        local resourcesDisabled = CDM.db and CDM.db.resourcesEnabled == false
-        local target = not resourcesDisabled and ResolveResourcesAnchor() or nil
+        local target = CDM:HasEnabledResourceBars() and ResolveResourcesAnchor() or nil
         if target then return target, aP, tP, oX, oY, false end
         local essential = ResolveViewerContainer(CDM_C.VIEWERS and CDM_C.VIEWERS.ESSENTIAL)
         if essential then return essential, aP, tP, oX, oY, false end

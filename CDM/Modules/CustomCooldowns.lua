@@ -405,7 +405,8 @@ local function UpdateIcon(frame)
 
         if IsSecret(itemCount) then
             hasCharges = true
-            chargeValue = TruncateWhenZero(itemCount)
+            chargeValue = itemCount
+            if not CDM.is122 then chargeValue = TruncateWhenZero(itemCount) end
         elseif itemCount and itemCount > 0 then
             hasCharges = true
             chargeValue = itemCount
@@ -431,8 +432,16 @@ local function UpdateIcon(frame)
         end
 
         if isChargeSpell and (IsSecret(chargeInfo.currentCharges) or CDM.IsSafeNumber(chargeInfo.currentCharges)) then
-            hasCharges = true
-            chargeValue = TruncateWhenZero(chargeInfo.currentCharges)
+            if CDM.db.hideZeroCharges == false then
+                chargeValue = chargeInfo.currentCharges
+                hasCharges = true
+            elseif CDM.is122 then
+                chargeValue = CDM.GetChargeText(effectiveID, chargeInfo)
+                hasCharges = IsSecret(chargeValue) or chargeValue ~= nil
+            else
+                hasCharges = true
+                chargeValue = TruncateWhenZero(chargeInfo.currentCharges)
+            end
         end
     end
 
@@ -442,7 +451,12 @@ local function UpdateIcon(frame)
         elseif desatDurationObject and desatDurationObject.EvaluateRemainingDuration then
             if CDM.IsOnRealCooldown(desatSpellID, desatIsChargeSpell) then
                 local amount = desatDurationObject:EvaluateRemainingDuration(DesaturationCurve, Enum.DurationTimeModifier.RealTime)
-                if not IsSecret(amount) and amount == nil then amount = 0 end
+                if IsSecret(amount) then
+                    -- IsOnRealCooldown already excluded the GCD.
+                    if CDM.is122 then amount = 1 end
+                elseif amount == nil then
+                    amount = 0
+                end
                 frame.Icon:SetDesaturation(amount)
             else
                 frame.Icon:SetDesaturation(0)

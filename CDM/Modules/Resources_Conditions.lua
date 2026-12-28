@@ -14,17 +14,29 @@ local type = type
 
 local THRESHOLD_EPS = 0.0001
 
-local function CreateCurveSet()
-    local function sc()
-        local c = C_CurveUtil.CreateCurve()
-        c:SetType(Enum.LuaCurveType.Step)
-        return c
+local useColorCurves = CDM.is122
+
+local function NewStepCurve()
+    local curve
+    if useColorCurves then
+        curve = C_CurveUtil.CreateColorCurve()
+    else
+        curve = C_CurveUtil.CreateCurve()
     end
-    return {
-        r = sc(), g = sc(), b = sc(), a = sc(), aColor = sc(),
-        bgR = sc(), bgG = sc(), bgB = sc(), bgA = sc(),
-        tagR = sc(), tagG = sc(), tagB = sc(), tagA = sc(),
-    }
+    curve:SetType(Enum.LuaCurveType.Step)
+    return curve
+end
+
+-- Older clients only accept secret power through UnitPowerPercent's numeric
+-- curve argument. On 12.2 a color curve converts Scalar to Color for the UI.
+local function EvaluateColor(curves, powerType, fraction)
+    if useColorCurves then
+        return curves[1]:Evaluate(fraction):GetRGBA()
+    end
+    return UnitPowerPercent("player", powerType, false, curves[1]),
+        UnitPowerPercent("player", powerType, false, curves[2]),
+        UnitPowerPercent("player", powerType, false, curves[3]),
+        UnitPowerPercent("player", powerType, false, curves[4])
 end
 
 local COMPARE_OPS = {
@@ -143,48 +155,62 @@ local function BuildEvalPoints(nValid, validRules, powerMax)
     return points
 end
 
-local function BuildChannelCurve(curve, evalPoints, nValid, baseVal, getOverrideVal, validRules, powerMax, currentSpec)
-    local anyOverride = false
-    for ri = 1, nValid do
-        if getOverrideVal(validRules[ri].overrides) then anyOverride = true; break end
-    end
-    if not anyOverride then return false end
-
-    curve:ClearPoints()
-    local prevVal = nil
-    local hasOverride = false
-    for i = 1, #evalPoints do
-        local frac = evalPoints[i]
-        local val = baseVal
-        for ri = 1, nValid do
-            if EvalCheckAtFrac(validRules[ri].check, frac, powerMax, currentSpec) then
-                local ov = getOverrideVal(validRules[ri].overrides)
-                if ov then val = ov; hasOverride = true; break end
-            end
-        end
-        if val ~= prevVal then
-            curve:AddPoint(frac, val)
-            prevVal = val
-        end
-    end
-    return hasOverride
-end
-
 local GetPowerColor = res.GetPowerColor
 
-local function GetOverrideColorR(ov) return ov.color and ov.color.r end
-local function GetOverrideColorG(ov) return ov.color and ov.color.g end
-local function GetOverrideColorB(ov) return ov.color and ov.color.b end
-local function GetOverrideBgR(ov) return ov.bgColor and ov.bgColor.r end
-local function GetOverrideBgG(ov) return ov.bgColor and ov.bgColor.g end
-local function GetOverrideBgB(ov) return ov.bgColor and ov.bgColor.b end
-local function GetOverrideAlpha(ov) return ov.alpha end
-local function GetOverrideColorA(ov) return ov.color and (ov.color.a or 1) end
-local function GetOverrideBgA(ov) return ov.bgColor and (ov.bgColor.a or 1) end
-local function GetOverrideTagR(ov) return ov.tagColor and ov.tagColor.r end
-local function GetOverrideTagG(ov) return ov.tagColor and ov.tagColor.g end
-local function GetOverrideTagB(ov) return ov.tagColor and ov.tagColor.b end
-local function GetOverrideTagA(ov) return ov.tagColor and (ov.tagColor.a or 1) end
+local function BuildCurves(cache, key, base, points, nValid, powerMax, spec)
+    local needed = false
+    for i = 1, nValid do
+        if cache.rules[i].overrides[key] then needed = true; break end
+    end
+    if not needed then return false end
+
+    local curves = cache.curves[key]
+    local opacity = key == "alpha"
+    local count = (useColorCurves or opacity) and 1 or 4
+    if not curves then
+        curves = {}
+        cache.curves[key] = curves
+        for j = 1, count do curves[j] = NewStepCurve() end
+    else
+        for j = 1, count do curves[j]:ClearPoints() end
+    end
+
+    local previous, active = nil, false
+    for i = 1, #points do
+        local frac = points[i]
+        local value = base
+        for ri = 1, nValid do
+            local rule = cache.rules[ri]
+            local override = rule.overrides[key]
+            if override and EvalCheckAtFrac(rule.check, frac, powerMax, spec) then
+                value, active = override, true
+                break
+            end
+        end
+        if value ~= previous then
+            if opacity then
+                if useColorCurves then
+                    curves[1]:AddPoint(frac, CreateColor(1, 1, 1, value))
+                else
+                    curves[1]:AddPoint(frac, value)
+                end
+            else
+                local r, g, b = value.r or base.r or 1, value.g or base.g or 1, value.b or base.b or 1
+                local a = value.a or (value == base and key == "bgColor" and 0.5) or 1
+                if useColorCurves then
+                    curves[1]:AddPoint(frac, CreateColor(r, g, b, a))
+                else
+                    curves[1]:AddPoint(frac, r)
+                    curves[2]:AddPoint(frac, g)
+                    curves[3]:AddPoint(frac, b)
+                    curves[4]:AddPoint(frac, a)
+                end
+            end
+            previous = value
+        end
+    end
+    return active
+end
 
 local function GetConditions(barKey)
     local conditions = CDM:GetBarSetting(barKey, "conditions")
@@ -248,12 +274,7 @@ local function ApplyBarConditions(bar, powerType, current, max)
         cache.version = versionNow
         cache.noConditions = true
         cache.curvesValid = false
-        if cache.curves then
-            for _, c in pairs(cache.curves) do
-                if c.SetToDefaults then c:SetToDefaults() end
-            end
-            cache.curves = nil
-        end
+        cache.curves = nil
         if condState then
             local base = GetPowerColor(powerType) or bar.color or CDM_C.WHITE
             local baseBg = CDM:GetBarSetting(bar.barKey, "bgColor") or res.DEFAULT_BG_COLOR
@@ -311,47 +332,19 @@ local function ApplyBarConditions(bar, powerType, current, max)
         return
     end
 
-    local validRules = cache.rules
-
     if not curvesValid then
-        if not cache.curves then cache.curves = CreateCurveSet() end
-        local c = cache.curves
-        local evalPoints = BuildEvalPoints(nValid, validRules, powerMax)
+        cache.curves = cache.curves or {}
+        local evalPoints = BuildEvalPoints(nValid, cache.rules, powerMax)
 
         local base = GetPowerColor(powerType) or bar.color or CDM_C.WHITE
         local baseBg = CDM:GetBarSetting(bar.barKey, "bgColor") or res.DEFAULT_BG_COLOR
         local tagSetting = CDM:GetBarSetting(bar.barKey, "tagColor")
             or CDM_C.WHITE
 
-        cache.hasColor = BuildChannelCurve(c.r, evalPoints, nValid, base.r or 1, GetOverrideColorR, validRules, powerMax, currentSpec)
-        if cache.hasColor then
-            BuildChannelCurve(c.g, evalPoints, nValid, base.g or 1, GetOverrideColorG, validRules, powerMax, currentSpec)
-            BuildChannelCurve(c.b, evalPoints, nValid, base.b or 1, GetOverrideColorB, validRules, powerMax, currentSpec)
-            cache.hasColorA = BuildChannelCurve(c.aColor, evalPoints, nValid, base.a or 1, GetOverrideColorA, validRules, powerMax, currentSpec)
-        end
-        cache.baseA = base.a or 1
-
-        if bar.bg then
-            cache.hasBg = BuildChannelCurve(c.bgR, evalPoints, nValid, baseBg.r or 0.2, GetOverrideBgR, validRules, powerMax, currentSpec)
-            if cache.hasBg then
-                BuildChannelCurve(c.bgG, evalPoints, nValid, baseBg.g or 0.2, GetOverrideBgG, validRules, powerMax, currentSpec)
-                BuildChannelCurve(c.bgB, evalPoints, nValid, baseBg.b or 0.2, GetOverrideBgB, validRules, powerMax, currentSpec)
-                cache.hasBgA = BuildChannelCurve(c.bgA, evalPoints, nValid, baseBg.a or 0.5, GetOverrideBgA, validRules, powerMax, currentSpec)
-            end
-        else
-            cache.hasBg = false
-        end
-        cache.baseBgA = baseBg.a or 0.5
-
-        cache.hasAlpha = BuildChannelCurve(c.a, evalPoints, nValid, 1, GetOverrideAlpha, validRules, powerMax, currentSpec)
-
-        cache.hasTag = BuildChannelCurve(c.tagR, evalPoints, nValid, tagSetting.r or 1, GetOverrideTagR, validRules, powerMax, currentSpec)
-        if cache.hasTag then
-            BuildChannelCurve(c.tagG, evalPoints, nValid, tagSetting.g or 1, GetOverrideTagG, validRules, powerMax, currentSpec)
-            BuildChannelCurve(c.tagB, evalPoints, nValid, tagSetting.b or 1, GetOverrideTagB, validRules, powerMax, currentSpec)
-            cache.hasTagA = BuildChannelCurve(c.tagA, evalPoints, nValid, tagSetting.a or 1, GetOverrideTagA, validRules, powerMax, currentSpec)
-        end
-        cache.baseTagA = tagSetting.a or 1
+        cache.hasColor = BuildCurves(cache, "color", base, evalPoints, nValid, powerMax, currentSpec)
+        cache.hasBg = bar.bg and BuildCurves(cache, "bgColor", baseBg, evalPoints, nValid, powerMax, currentSpec)
+        cache.hasAlpha = BuildCurves(cache, "alpha", 1, evalPoints, nValid, powerMax, currentSpec)
+        cache.hasTag = BuildCurves(cache, "tagColor", tagSetting, evalPoints, nValid, powerMax, currentSpec)
 
         cache.base = base
         cache.baseBg = baseBg
@@ -360,14 +353,11 @@ local function ApplyBarConditions(bar, powerType, current, max)
     end
 
     local c = cache.curves
+    local fraction
+    if useColorCurves then fraction = UnitPowerPercent("player", powerType, false) end
 
     if cache.hasColor then
-        local sr = UnitPowerPercent("player", powerType, false, c.r)
-        local sg = UnitPowerPercent("player", powerType, false, c.g)
-        local sb = UnitPowerPercent("player", powerType, false, c.b)
-        local sa = cache.baseA
-        if cache.hasColorA then sa = UnitPowerPercent("player", powerType, false, c.aColor) end
-        bar:SetStatusBarColor(sr, sg, sb, sa)
+        bar:SetStatusBarColor(EvaluateColor(c.color, powerType, fraction))
         condState.color = true
     elseif condState.color then
         local base = cache.base or GetPowerColor(powerType) or CDM_C.WHITE
@@ -377,12 +367,7 @@ local function ApplyBarConditions(bar, powerType, current, max)
 
     if bar.bg then
         if cache.hasBg then
-            local sr = UnitPowerPercent("player", powerType, false, c.bgR)
-            local sg = UnitPowerPercent("player", powerType, false, c.bgG)
-            local sb = UnitPowerPercent("player", powerType, false, c.bgB)
-            local sa = cache.baseBgA
-            if cache.hasBgA then sa = UnitPowerPercent("player", powerType, false, c.bgA) end
-            bar.bg:SetVertexColor(sr, sg, sb, sa)
+            bar.bg:SetVertexColor(EvaluateColor(c.bgColor, powerType, fraction))
             condState.bg = true
         elseif condState.bg then
             local baseBg = cache.baseBg or res.DEFAULT_BG_COLOR
@@ -392,7 +377,12 @@ local function ApplyBarConditions(bar, powerType, current, max)
     end
 
     if cache.hasAlpha then
-        bar:SetAlpha(UnitPowerPercent("player", powerType, false, c.a))
+        if useColorCurves then
+            local _, _, _, alpha = EvaluateColor(c.alpha, powerType, fraction)
+            bar:SetAlpha(alpha)
+        else
+            bar:SetAlpha(UnitPowerPercent("player", powerType, false, c.alpha[1]))
+        end
         condState.alpha = true
     elseif condState.alpha then
         bar:SetAlpha(1)
@@ -400,14 +390,9 @@ local function ApplyBarConditions(bar, powerType, current, max)
     end
 
     if cache.hasTag then
-        local sr = UnitPowerPercent("player", powerType, false, c.tagR)
-        local sg = UnitPowerPercent("player", powerType, false, c.tagG)
-        local sb = UnitPowerPercent("player", powerType, false, c.tagB)
-        local sa = cache.baseTagA
-        if cache.hasTagA then sa = UnitPowerPercent("player", powerType, false, c.tagA) end
         local textFrame = CDM.TAGS and CDM.TAGS.textFrames and CDM.TAGS.textFrames[powerType]
         if textFrame and textFrame.text then
-            textFrame.text:SetTextColor(sr, sg, sb, sa)
+            textFrame.text:SetTextColor(EvaluateColor(c.tagColor, powerType, fraction))
         end
         condState.tagColor = true
     elseif condState.tagColor then

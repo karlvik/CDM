@@ -1180,7 +1180,8 @@ local function ApplyUnifiedVerticalSeparators(bar, borderColor)
             bar.unifiedVerticalSeparators[i] = sep
         end
         sep:SetParent(bar)
-        sep:SetFrameLevel(bar:GetFrameLevel() + 1)
+        -- Essence Burst draws above the regular pip fill at bar + 2.
+        sep:SetFrameLevel(bar:GetFrameLevel() + (bar.powerType == POWER_TYPES.Essence and 3 or 1))
         sep:SetSize(UNIFIED_VSEPARATOR_WIDTH, UNIFIED_VSEPARATOR_HEIGHT)
         sep.texture:SetVertexColor(borderColor.r, borderColor.g, borderColor.b, borderColor.a or 1)
 
@@ -1292,7 +1293,14 @@ local function ApplyUnifiedChain(hostIndex, chain, borderColor)
     host:ClearAllPoints()
     host:SetPoint("BOTTOMLEFT", chain[1], "BOTTOMLEFT", 0, 0)
     host:SetPoint("TOPRIGHT", chain[#chain], "TOPRIGHT", 0, 0)
-    host:SetFrameLevel((chain[1]:GetFrameLevel() or 0) + 1)
+    local level = chain[1]:GetFrameLevel() + 1
+    for _, bar in ipairs(chain) do
+        if bar.powerType == POWER_TYPES.Essence then
+            -- The horizontal separator is a child one level above this host.
+            level = math_max(level, bar:GetFrameLevel() + 2)
+        end
+    end
+    host:SetFrameLevel(level)
     host:Show()
 
     ApplyResourceBorder(host, chain[1].barKey, borderColor)
@@ -1554,7 +1562,7 @@ UpdateBarValue = function(powerType)
         -- Custom counts are not tagged unit power. Keep them out of SetValue
         -- and let an application slot drive each aura-backed pip instead.
         if hidden and (powerType == CUSTOM_POWER_TYPES.DevourerSoulFragments
-            or (CDM.useCooldownMirrors and (auraID or powerType == CUSTOM_POWER_TYPES.SoulFragments))) then
+            or (CDM.is122 and (auraID or powerType == CUSTOM_POWER_TYPES.SoulFragments))) then
             feed = 0
         end
         local isRogueComboPoints = IsRogueComboPoints(powerType)
@@ -1580,7 +1588,7 @@ UpdateBarValue = function(powerType)
         local chargedFilledPips = bar._pipChargedFilled
         local holyPowerColor = powerType == POWER_TYPES.HolyPower and CDM._Res.GetHolyPowerDisplayColor(bar.color)
         for i, pip in ipairs(bar.pips) do
-            if CDM.useCooldownMirrors and auraID then
+            if CDM.is122 and auraID then
                 if hidden and i <= max then
                     CDM.SetResourceAuraFill(pip, auraID, (i - 1) * (step or 1), i * (step or 1))
                 else
@@ -2312,6 +2320,7 @@ local function DisableResources()
     CDM._Res.StopIgnorePainTracking()
     CDM._Res.DisableAllTrackerTickers()
     HideAllResourceBars()
+    table_wipe(CDM.activeBarKeys)
     currentSpecID = nil
     cachedPrimaryPowerType = nil
     isEnabled = false
@@ -2354,7 +2363,7 @@ local function OnResourcesProfileApplied()
 end
 
 local function ReconcileResources()
-    if CDM.db and CDM.db.resourcesEnabled ~= false then
+    if CDM:HasEnabledResourceBars() then
         if not isInitialized then CDM:InitializeResources() end
         if not isEnabled then EnableResources() end
         RefreshResourcesLifecycle()

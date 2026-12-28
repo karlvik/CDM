@@ -413,7 +413,7 @@ local function StripDefaultMatchingValues(profile)
     end
 end
 
-local DB_SCHEMA_VERSION = 47
+local DB_SCHEMA_VERSION = 49
 
 local LEGACY_RESOURCE_KEYS = {
     "resourcesBarHeight", "resourcesBar2Height", "resourcesBarWidth",
@@ -785,6 +785,27 @@ local function HasFlatResourceBarSettings(profile)
         end
     end
     return false
+end
+
+-- Preserve the old global off state while allowing each bar to resume independently.
+function CDM:DisableProfileResourceBars(profile)
+    local settings = rawget(profile, "resourceBarSettings")
+    if type(settings) ~= "table" then
+        settings = {}
+        profile.resourceBarSettings = settings
+    end
+    for classKey, bars in pairs(self.CLASS_BARS) do
+        if type(settings[classKey]) ~= "table" then settings[classKey] = {} end
+        local classSettings = settings[classKey]
+        for _, barKey in ipairs(bars) do
+            if type(classSettings[barKey]) ~= "table" then classSettings[barKey] = {} end
+            local bar = classSettings[barKey]
+            local defaults = self.RESOURCE_BAR_DEFAULTS[barKey]
+            local mode = bar.loadMode or (defaults and defaults.loadMode)
+            if mode == "conditional" then bar.resumeLoadMode = mode end
+            bar.loadMode = "never"
+        end
+    end
 end
 
 local PROFILE_MIGRATIONS = {
@@ -1643,6 +1664,30 @@ local PROFILE_MIGRATIONS = {
             profile.castBarArcaneMissiles4Piece = nil
         end,
     },
+    {
+        version = 48,
+        run = function(profile)
+            -- Enabled profiles omitted the old five-second default on save.
+            if profile.cooldownColorThresholdEnabled == true then
+                local seconds = profile.cooldownColorThreshold
+                if type(seconds) ~= "number" or seconds <= 0 then
+                    profile.cooldownColorThreshold = 5
+                end
+            else
+                profile.cooldownColorThreshold = nil
+            end
+            profile.cooldownColorThresholdEnabled = nil
+        end,
+    },
+    {
+        version = 49,
+        run = function(profile)
+            if rawget(profile, "resourcesEnabled") == false then
+                CDM:DisableProfileResourceBars(profile)
+            end
+            profile.resourcesEnabled = nil
+        end,
+    },
 }
 
 local function GetCurrentSchemaVersion(globalData)
@@ -2168,6 +2213,15 @@ local _, RESOURCE_PLAYER_CLASS = UnitClass("player")
 local function ResolveBarClass(barKey)
     if barKey == "Mana" then return "General" end
     return RESOURCE_PLAYER_CLASS
+end
+
+function CDM:HasEnabledResourceBars()
+    if not self.db then return false end
+    if self:GetBarSetting("Mana", "loadMode") ~= "never" then return true end
+    for _, key in ipairs(self.CLASS_BARS[RESOURCE_PLAYER_CLASS] or {}) do
+        if self:GetBarSetting(key, "loadMode") ~= "never" then return true end
+    end
+    return false
 end
 
 function CDM:GetBarSettingForClass(classKey, barKey, settingKey)

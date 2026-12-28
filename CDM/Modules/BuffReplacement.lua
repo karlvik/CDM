@@ -97,7 +97,7 @@ end
 
 function CDM:QueueBuffReplacements()
     if queued or rebuilding or not self.spellOverrideGates.replacement then return end
-    if InCombatLockdown() and not CDM.useCooldownMirrors then
+    if InCombatLockdown() then
         self.combatDirtyViewers[VIEWERS.BUFF] = true
         for _, route in ipairs(routes) do Sync(route) end
         return
@@ -120,7 +120,7 @@ end
 
 function CDM:PrepareBuffReplacements()
     if rebuilding or not self.spellOverrideGates.replacement then return end
-    if InCombatLockdown() and not CDM.useCooldownMirrors then
+    if InCombatLockdown() then
         self.combatDirtyViewers[VIEWERS.BUFF] = true
         for _, route in ipairs(routes) do Sync(route) end
         return
@@ -206,8 +206,7 @@ function CDM:RefreshBuffReplacementSlots()
     if not self.spellOverrideGates.replacement then return end
     local specID = self:GetCurrentSpecID()
     for _, route in ipairs(routes) do
-        if (not InCombatLockdown() or (CDM.useCooldownMirrors and not route.source:IsProtected()))
-            and CDM.CanAccessViewerObject(route.source) then
+        if not InCombatLockdown() and CDM.CanAccessViewerObject(route.source) then
             local source = route.source
             -- Replacement sources skip the regular buff layout/style pass.
             self:RestoreCooldownTextIfHidden(source)

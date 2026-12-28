@@ -1,5 +1,5 @@
 local CDM = _G["CDM"]
-if not CDM.useCooldownMirrors then return end
+if not CDM.is122 then return end
 
 local C = CDM.CONST
 local GetFrameData = CDM.GetFrameData
@@ -83,7 +83,15 @@ local function CopyText(button, original, rect, anchor, offset, level)
     if original then path, size, flags = original:GetFont() end
     text:SetIgnoreParentScale(true)
     text:SetFont(path or C.GetBaseFontPath(), size or CDM.Pixel.FontSize(14), flags or C.GetBaseFontOutline())
-    if original then text:SetTextColor(original:GetTextColor()) end
+    if original then
+        local r, g, b, a = original:GetTextColor()
+        if IsSecret(r) or IsSecret(g) or IsSecret(b) or IsSecret(a) then
+            local color = CDM.db.cooldownColor or C.WHITE
+            text:SetTextColor(color.r, color.g, color.b, color.a or 1)
+        else
+            text:SetTextColor(r, g, b, a)
+        end
+    end
     local point, parent, relative, x, y
     if original and original:GetNumPoints() > 0 then point, parent, relative, x, y = original:GetPoint() end
     if point == "CENTER" and parent == anchor and anchor ~= rect then x = (x or 0) + offset end
@@ -167,96 +175,53 @@ local function InitSlot(button, record, threshold, index)
         return
     end
     local cfg, stack = record.cfg, record.stack
-    local level = proxy:GetFrameLevel() + (cfg and 0 or 2) + index
-    local cd, text, formatter, offset = nil, nil, nil, 0
-    if frame.Cooldown then
-        cd = CreateFrame("Cooldown", nil, button, "CooldownFrameTemplate")
-        cd:SetAllPoints()
-        cd:EnableMouse(false)
-        cd:SetFrameLevel(level)
-        cd:SetDrawEdge(false)
-        cd:SetDrawBling(false)
-        cd:SetHideCountdownNumbers(true)
-        local db = CDM.db
-        local overlay = CDM._auraOverlayEnabled and CDM._auraOverlayEnabled[frame.cooldownID]
-        local gold = not frame.Applications and overlay and overlay.auraDefaultStyle
-        local color = gold and C.AURA_SWIPE_COLOR or db.swipeColor or C.SWIPE_COLOR
-        cd:SetSwipeTexture(db.zoomIcons and C.TEX_WHITE8X8 or "Interface\\HUD\\UI-HUD-CoolDownManager-Icon-Swipe")
-        cd:SetSwipeColor(color.r, color.g, color.b, color.a)
-        cd:SetReverse(not gold)
-        cd:SetDrawSwipe(not GetFrameData(frame).cdmVisualsHidden)
-        button:SetDurationCooldown(cd)
-        if frame.viewerFrame.timerShown == false or GetFrameData(frame).cdmCooldownTextHidden then return end
-        text = frame.Cooldown.Text or frame.Cooldown.text
-        if not text then
-            for i = 1, select("#", frame.Cooldown:GetRegions()) do
-                local region = select(i, frame.Cooldown:GetRegions())
-                if region:IsObjectType("FontString") then text = region; break end
-            end
-        end
-        formatter = CDM.CooldownFormatter.Get()
+    local level = proxy:GetFrameLevel() + index
+    local offset = 0
+    local fill = CreateFrame("StatusBar", nil, button)
+    fill:SetAllPoints()
+    fill:SetFrameLevel(level)
+    local texture = rect:GetStatusBarTexture()
+    fill:SetStatusBarTexture(texture and texture:GetTexture() or C.TEX_WHITE8X8)
+    fill:SetStatusBarColor(rect:GetStatusBarColor())
+    local opts = { interpolation = Enum.StatusBarInterpolation.Immediate }
+    if stack then
+        opts.minApplications, opts.maxApplications = 0, cfg.maxStacks
+        button:SetApplicationBar(fill, opts)
+        if threshold then ColorThreshold(button, fill, threshold); return end
     else
-        local fill = CreateFrame("StatusBar", nil, button)
-        fill:SetAllPoints()
-        fill:SetFrameLevel(level)
-        local texture = rect:GetStatusBarTexture()
-        fill:SetStatusBarTexture(texture and texture:GetTexture() or C.TEX_WHITE8X8)
-        fill:SetStatusBarColor(rect:GetStatusBarColor())
-        local opts = { interpolation = Enum.StatusBarInterpolation.Immediate }
-        if stack then
-            opts.minApplications, opts.maxApplications = 0, cfg.maxStacks
-            button:SetApplicationBar(fill, opts)
-            if threshold then ColorThreshold(button, fill, threshold); return end
-        else
-            fill:SetMinMaxValues(0, 1)
-            CDM.Pixel.DisableTextureSnap(fill:GetStatusBarTexture())
-            opts.interpolation = Enum.StatusBarInterpolation.ExponentialEaseOut
-            opts.direction = Enum.StatusBarTimerDirection.RemainingTime
-            button:SetDurationBar(fill, opts)
-        end
-        if cfg and cfg.showSpark then
-            -- Only the base slot reaches here. Keep its spark above every
-            -- threshold layer, anchored to the engine-driven fill texture.
-            local host = CreateFrame("Frame", nil, button)
-            host:SetAllPoints(fill)
-            host:SetFrameLevel(level + 13)
-            local spark = host:CreateTexture(nil, "ARTWORK")
-            local border = not cfg.hideBorder and frame._barBorderHost.border
-            if border and not border:IsShown() then border = nil end
-            CDM.StyleSolidBarSpark(spark, fill, cfg.height or 20, border)
-            CDM.Pixel.DisableTextureSnap(spark)
-        end
-        if cfg and cfg.iconPosition ~= "HIDDEN" then
-            offset = ((cfg.height or 20) + (cfg.iconGap or 1)) * (cfg.iconPosition == "RIGHT" and 0.5 or -0.5)
-        elseif frame.Bar then
-            local pos = GetFrameData(frame).cdmLastBarIconPosition
-            if pos ~= "HIDDEN" then
-                offset = (frame:GetWidth() - rect:GetWidth()) * (pos == "RIGHT" and 0.5 or -0.5)
-            end
-        end
-        if stack then
-            if cfg.showApplications ~= false then
-                local count = CopyText(button, frame._stackText, rect, frame, offset, level + 13)
-                button:SetApplicationCount(count, {})
-            end
-            return
-        end
-        if cfg then
-            if cfg.showDuration == false then return end
-            text = frame._timerText
-            if cfg.timerDecimals ~= false then formatter = format.Decimal(cfg.decimalThreshold) end
-        else
-            text = frame.Bar.Duration
-            if not text:IsShown() then return end
-        end
+        fill:SetMinMaxValues(0, 1)
+        CDM.Pixel.DisableTextureSnap(fill:GetStatusBarTexture())
+        opts.interpolation = Enum.StatusBarInterpolation.ExponentialEaseOut
+        opts.direction = Enum.StatusBarTimerDirection.RemainingTime
+        button:SetDurationBar(fill, opts)
     end
-    local timer = CopyText(button, text, rect, frame, offset, level + 2)
-    local bound = format.Bind(button, timer, format.Options(formatter))
-    if cfg then
-        record.timerBound = bound
-    elseif not bound and cd then
-        cd:SetHideCountdownNumbers(false)
+    if cfg.showSpark then
+        -- Only the base slot reaches here. Keep its spark above every
+        -- threshold layer, anchored to the engine-driven fill texture.
+        local host = CreateFrame("Frame", nil, button)
+        host:SetAllPoints(fill)
+        host:SetFrameLevel(level + 13)
+        local spark = host:CreateTexture(nil, "ARTWORK")
+        local border = not cfg.hideBorder and frame._barBorderHost.border
+        if border and not border:IsShown() then border = nil end
+        CDM.StyleSolidBarSpark(spark, fill, cfg.height or 20, border)
+        CDM.Pixel.DisableTextureSnap(spark)
     end
+    if cfg.iconPosition ~= "HIDDEN" then
+        offset = ((cfg.height or 20) + (cfg.iconGap or 1)) * (cfg.iconPosition == "RIGHT" and 0.5 or -0.5)
+    end
+    if stack then
+        if cfg.showApplications ~= false then
+            local count = CopyText(button, frame._stackText, rect, frame, offset, level + 13)
+            button:SetApplicationCount(count, {})
+        end
+        return
+    end
+    if cfg.showDuration == false then return end
+    local formatter
+    if cfg.timerDecimals ~= false then formatter = format.Decimal(cfg.decimalThreshold) end
+    local timer = CopyText(button, frame._timerText, rect, frame, offset, level + 2)
+    record.timerBound = format.Bind(button, timer, format.Options(formatter))
 end
 
 local function Release(record)
@@ -320,10 +285,7 @@ end
 local function Sync(frame, rebuild)
     local fd = GetFrameData(frame)
     local record = records[frame]
-    local overlay = frame.Cooldown and not frame.Applications and CDM._auraOverlayEnabled
-        and CDM._auraOverlayEnabled[frame.cooldownID]
-    if not fd.engineAura or (frame.Cooldown and not frame.Applications
-        and not (overlay and overlay.auraOverlay)) then
+    if not fd.engineAura then
         fd.fillBound = false
         if record then
             record.enabled = false
@@ -351,7 +313,7 @@ local function Sync(frame, rebuild)
         or (auraID and not record.ids[auraID])
         or (linkedID and not record.ids[linkedID])
         or (cfg and (record.barType ~= cfg.barType or record.maxStacks ~= cfg.maxStacks)))
-    local rect = fd.resourceWidget or frame.Bar or frame._bar or frame
+    local rect = fd.resourceWidget or frame._bar or frame
     if not record then
         local proxy = CreateFrame("Frame", nil, UIParent)
         proxy:EnableMouse(false)
@@ -526,25 +488,18 @@ end
 
 -- Diagnostics only inspect addon-owned bookkeeping, never the restricted
 -- subtree, aura values or timer contents.
-function CDM.PrintMirrorStatus()
+function CDM.PrintViewerStatus()
     local L = CDM.L
-    print(L["CDM 12.2 renderer status"])
+    print(L["CDM 12.2 - Blizzard viewer frames"])
     for _, name in ipairs(C.ALL_VIEWER_NAMES) do
         local viewer = _G[name]
-        if viewer then
-            local total, shown, restricted = CDM.GetCooldownMirrorStatus(viewer)
-            local overlays, gray = 0, 0
-            for frame in CDM.EnumerateViewerFrames(viewer) do
-                local fd = GetFrameData(frame)
-                if fd.cdmAuraOverrideActive then overlays = overlays + 1 end
-                if fd.mirrorDesaturated then gray = gray + 1 end
+        if viewer and viewer.itemFramePool then
+            local total, restricted = 0, 0
+            for frame in viewer.itemFramePool:EnumerateActive() do
+                total = total + 1
+                if not CDM.CanAccessViewerObject(frame) then restricted = restricted + 1 end
             end
-            if total then
-                print(string.format(L["%s  %d/%d shown, %d restricted sources, %d aura overrides, %d base icons desaturated"],
-                    name, shown, total, restricted, overlays, gray))
-            else
-                print(string.format(L["%s  Viewer not initialized"], name))
-            end
+            print(string.format(L["%s  %d active, %d restricted"], name, total, restricted))
         end
     end
     for i, entry in ipairs(CDM.GetBuffBarEntries()) do

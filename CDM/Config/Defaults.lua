@@ -78,10 +78,6 @@ local RESOURCE_BAR_PER_KEY = {
         pipSpacing = -1,
         color = { r = 0.16, g = 0.57, b = 0.49, a = 1 },
         rechargingColor = { r = 0.08, g = 0.28, b = 0.25, a = 1 },
-        capColor = { r = 0.93, g = 0.21, b = 0.35, a = 1 },
-        nearlyCapColor = { r = 1, g = 0.5, b = 0.2, a = 1 },
-        dynamicColors = true,
-        essenceBurstGlow = true,
         essenceBurstColorEnabled = false,
         essenceBurstColor = { r = 1, g = 0.85, b = 0.36, a = 1 },
         anchorTo = "Mana",
@@ -243,7 +239,6 @@ CDM.defaults = {
     pressOverlayBorderColor = { r = 1, g = 1, b = 1, a = 1 },
 
     -- Module enable/disable toggles
-    resourcesEnabled = true,
 
     -- Resources global settings (moved from per-class in schema v21)
     unifiedBorder = false,
@@ -356,10 +351,10 @@ CDM.defaults = {
     utilityCooldownFontSize = 15,
     cooldownColor = { r = 1, g = 1, b = 1, a = 1 },
     cooldownDecimalThreshold = 0,
-    cooldownColorThresholdEnabled = false,
-    cooldownColorThreshold = 5,
+    cooldownColorThreshold = 0,
     cooldownColorThresholdColor = { r = 1, g = 0.2, b = 0.2, a = 1 },
     -- ChargeCount
+    hideZeroCharges = true,
     chargeFontSize = 15,
     utilityChargeFontSize = 15,
     essRow2ChargeFontSize = 15,

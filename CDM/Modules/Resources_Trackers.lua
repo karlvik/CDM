@@ -25,7 +25,6 @@ local table_remove = table.remove
 local GetPlayerAuraBySpellID = C_UnitAuras.GetPlayerAuraBySpellID
 local IsSpellKnown = C_SpellBook.IsSpellKnown
 local GetSpellInfo = C_Spell.GetSpellInfo
-local LCG = LibStub("LibCustomGlow-1.0", true)
 
 local POWER_TYPES = res.POWER_TYPES
 local CUSTOM_POWER_TYPES = res.CUSTOM_POWER_TYPES
@@ -93,10 +92,6 @@ local cachedRuneReadyColor
 local cachedRuneRechargingColor
 local cachedEssenceReadyColor
 local cachedEssenceRechargingColor
-local cachedEssenceCapColor
-local cachedEssenceNearlyCapColor
-local cachedEssenceDynamicColors = true
-local cachedEssenceBurstGlow = true
 local cachedEssenceBurstColorEnabled = false
 local cachedEssenceBurstColor
 local cachedDivinePurposeColorEnabled = false
@@ -125,10 +120,6 @@ local function RefreshTrackerFontCache()
     cachedRuneRechargingColor = CDM:GetBarSetting("Runes", "rechargingColor") or cachedRuneReadyColor
     cachedEssenceReadyColor = GetPowerColor(POWER_TYPES.Essence)
     cachedEssenceRechargingColor = CDM:GetBarSetting("Essence", "rechargingColor") or cachedEssenceReadyColor
-    cachedEssenceCapColor = CDM:GetBarSetting("Essence", "capColor") or cachedEssenceReadyColor
-    cachedEssenceNearlyCapColor = CDM:GetBarSetting("Essence", "nearlyCapColor") or cachedEssenceReadyColor
-    cachedEssenceDynamicColors = CDM:GetBarSetting("Essence", "dynamicColors") ~= false
-    cachedEssenceBurstGlow = CDM:GetBarSetting("Essence", "essenceBurstGlow") ~= false
     cachedEssenceBurstColorEnabled = CDM:GetBarSetting("Essence", "essenceBurstColorEnabled") == true
     cachedEssenceBurstColor = CDM:GetBarSetting("Essence", "essenceBurstColor") or cachedEssenceReadyColor
     cachedDivinePurposeColorEnabled = CDM:GetBarSetting("HolyPower", "divinePurposeColorEnabled") == true
@@ -493,7 +484,7 @@ local function OnIgnorePainSetText(frame, value)
     if ignorePainFrame ~= frame or not CDM.CanAccessViewerObject(frame) then return end
     local bar = CDM.resourceBars[CUSTOM_POWER_TYPES.IgnorePain]
     if not bar or not bar:IsShown() then return end
-    if CDM.useCooldownMirrors then
+    if CDM.is122 then
         if issecretvalue(value) then
             CDM.SetResourceAuraFill(bar, IGNORE_PAIN_SPELL_ID, 0, 100)
             bar:SetValue(0)
@@ -648,7 +639,7 @@ end
 local function GetReadyCharges(info, spellID, max)
     local current = info.currentCharges
     if not issecretvalue(current) then return current or 0 end
-    if not CDM.useCooldownMirrors then return current end
+    if not CDM.is122 then return current end
     if issecretvalue(info.isActive) then return 0 end
     if not info.isActive then return max end
     local cd = GetSpellCooldown(spellID)
@@ -1262,8 +1253,6 @@ end
 
 -- smooth haste-aware recharge fill, cap/nearly-cap colors, Essence Burst glow.
 local ESSENCE_RECHARGE_RATE_SPELL_ID = 361227
-local ESSENCE_GLOW_KEY = "CDM_EssenceBurst"
-
 local ESSENCE_BURST_IDS = {
     [359618] = true, -- Essence Burst (Devastation)
     [361519] = true, -- Essence Burst (secondary overlay)
@@ -1306,12 +1295,6 @@ end
 -- aura button are built inside initializeFrame and never accessed afterwards.
 local useEssenceSlot = select(4, GetBuildInfo()) >= 120100
 local burstSlot
-local burstGlowStyle = {
-    glowType = "pixel", glowColor = { 0.95, 0.95, 0.32, 1 },
-    glowSettings = { pixelLines = 8, pixelXOffset = 1, pixelYOffset = 1,
-        pixelThickness = 1, pixelLength = 0, pixelFrequency = 0.2 },
-}
-
 local function UpdateBurstPosition(bar)
     local slot = burstSlot
     local proxy = slot.proxy
@@ -1369,9 +1352,9 @@ local function BindBurstSlot(slot, count, color)
             button:EnableMouse(false)
             button:ClearAllPoints()
             button:SetAllPoints(proxy)
-            if slot.glow then
-                CDM.GlowRenderers.StartAuraGlow(button, nil, burstGlowStyle, slot.width, slot.height)
-            end
+            -- Pips draw at bar + 1 and the outer border at bar + 3.
+            -- Inheriting the container's button level can cover the border.
+            button:SetFrameLevel(proxy:GetFrameLevel() + 1)
             for i = 1, count do
                 local region = button:CreateTexture(nil, "ARTWORK")
                 region:SetAllPoints(slot.fills[i]:GetStatusBarTexture())
@@ -1390,7 +1373,7 @@ local function ConfigureBurstSlot(slot)
     local count = color and bar.activePipCount or 0
     local width, height = bar:GetWidth(), bar:GetHeight()
     local texture = bar._lastPipTexturePath or CDM_C.TEX_WHITE8X8
-    local key = table.concat({ width, height, count, texture, cachedEssenceBurstGlow and 1 or 0,
+    local key = table.concat({ width, height, count, texture,
         color and color.r or 0, color and color.g or 0, color and color.b or 0, color and color.a or 1 }, "/")
     proxy:SetFrameStrata(bar:GetFrameStrata())
     proxy:SetFrameLevel(bar:GetFrameLevel() + 1)
@@ -1406,8 +1389,9 @@ local function ConfigureBurstSlot(slot)
             slot.fills[i] = fill
         end
         fill:ClearAllPoints()
-        fill:SetPoint("TOPLEFT", proxy, "TOPLEFT", bar.pipPositions[i], 0)
-        fill:SetSize(bar.pipWidths[i], height)
+        local x = bar.pipPositions[i]
+        fill:SetPoint("TOPLEFT", proxy, "TOPLEFT", x, 0)
+        fill:SetPoint("BOTTOMRIGHT", proxy, "BOTTOMLEFT", x + bar.pipWidths[i], 0)
         fill:SetMinMaxValues(bar.pips[i]:GetMinMaxValues())
         fill:SetValue(bar.pips[i]:GetValue(), Enum.StatusBarInterpolation.Immediate)
     end
@@ -1416,8 +1400,7 @@ local function ConfigureBurstSlot(slot)
         slot.container:Hide()
         if slot.container.SetEnabled then slot.container:SetEnabled(false) end
     end
-    slot.width, slot.height, slot.texture = width, height, texture
-    slot.glow, slot.key = cachedEssenceBurstGlow, key
+    slot.texture, slot.key = texture, key
     BindBurstSlot(slot, count, color)
 end
 
@@ -1429,7 +1412,7 @@ end
 
 function res.SyncEssenceBurst(bar)
     if not useEssenceSlot then return end
-    local enabled = cachedEssenceBurstGlow or cachedEssenceBurstColorEnabled
+    local enabled = cachedEssenceBurstColorEnabled
     if not burstSlot then
         if not enabled then return end
         burstSlot = { bar = bar, fills = {}, count = 0 }
@@ -1457,33 +1440,13 @@ function res.SyncEssenceBurst(bar)
     if not ok then FailBurstSlot(slot, err) end
 end
 
-local function UpdateEssenceBurstGlow(bar)
-    if useEssenceSlot or not LCG or not bar then return end
-    local show = cachedEssenceBurstGlow and next(activeEssenceOverlays) ~= nil and bar:IsShown()
-    if show and not bar._cdmEssenceGlowActive then
-        LCG.PixelGlow_Start(bar, nil, nil, 0.2, nil, nil, 1, 1, false, ESSENCE_GLOW_KEY)
-        bar._cdmEssenceGlowActive = true
-    elseif not show and bar._cdmEssenceGlowActive then
-        LCG.PixelGlow_Stop(bar, ESSENCE_GLOW_KEY)
-        bar._cdmEssenceGlowActive = nil
-    end
-end
-
-local function ResolveEssenceDisplayColors(current, max)
+local function ResolveEssenceDisplayColors()
     if cachedEssenceBurstColorEnabled and next(activeEssenceOverlays) ~= nil then
         return cachedEssenceBurstColor, cachedEssenceBurstColor
     end
 
     local readyColor = cachedEssenceReadyColor or GetPowerColor(POWER_TYPES.Essence)
     local rechargingColor = cachedEssenceRechargingColor or readyColor
-
-    if cachedEssenceDynamicColors and current and max then
-        if current >= max then
-            readyColor = cachedEssenceCapColor or readyColor
-        elseif current >= max - 1 then
-            readyColor = cachedEssenceNearlyCapColor or readyColor
-        end
-    end
 
     return readyColor, rechargingColor
 end
@@ -1540,7 +1503,6 @@ local function UpdateEssenceCooldowns(bar)
         end
         if bar then
             bar.hasEssenceRecharging = false
-            UpdateEssenceBurstGlow(bar)
         end
         return
     end
@@ -1556,7 +1518,7 @@ local function UpdateEssenceCooldowns(bar)
 
     if not IsSafeNumber(current) or not IsSafeNumber(max) then
         -- Burst color depends only on the overlay, even when power is secret.
-        local readyColor = ResolveEssenceDisplayColors(nil, nil)
+        local readyColor = ResolveEssenceDisplayColors()
         for i, pip in ipairs(bar.pips) do
             pip:SetScript("OnUpdate", nil)
             pip:SetMinMaxValues(i - 1, i)
@@ -1570,7 +1532,6 @@ local function UpdateEssenceCooldowns(bar)
         bar._essenceRange = true
         bar.hasEssenceRecharging = false
         essencePrevPartial = 0
-        UpdateEssenceBurstGlow(bar)
         return
     elseif bar._essenceRange then
         for _, pip in ipairs(bar.pips) do pip:SetMinMaxValues(0, 1) end
@@ -1589,7 +1550,7 @@ local function UpdateEssenceCooldowns(bar)
         UpdateTagTextForPowerType(POWER_TYPES.Essence)
     end
 
-    local readyColor, rechargingColor = ResolveEssenceDisplayColors(current, max)
+    local readyColor, rechargingColor = ResolveEssenceDisplayColors()
     ApplyEssenceStates(bar, current, max, readyColor, rechargingColor)
     if slot and slot.enabled and not slot.failed then
         for i = 1, slot.count do
@@ -1599,7 +1560,6 @@ local function UpdateEssenceCooldowns(bar)
             if i == current + 1 then slot.recharging = fill end
         end
     end
-    UpdateEssenceBurstGlow(bar)
     bar.hasEssenceRecharging = (current < max)
 end
 
@@ -1638,7 +1598,6 @@ function res.DisableEvokerTracking()
     table_wipe(activeEssenceOverlays)
     essencePrevPartial = 0
     essencePrevPower = 0
-    UpdateEssenceBurstGlow(CDM.resourceBars[POWER_TYPES.Essence])
 end
 
 do
@@ -1967,10 +1926,8 @@ local function OnTrackerProfileApplied()
     cachedRuneRechargingColor = nil
     cachedEssenceReadyColor = nil
     cachedEssenceRechargingColor = nil
-    cachedEssenceCapColor = nil
-    cachedEssenceNearlyCapColor = nil
-    cachedEssenceDynamicColors = true
-    cachedEssenceBurstGlow = true
+    cachedEssenceBurstColorEnabled = false
+    cachedEssenceBurstColor = nil
     cachedDivinePurposeColorEnabled = false
     cachedDivinePurposeColor = nil
     cachedBar2TagEnabled = false

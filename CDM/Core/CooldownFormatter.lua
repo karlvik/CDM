@@ -56,11 +56,10 @@ local function BuildBreakpoints(cache)
         components = { { div = 86400 } },
     }
 
-    local colorEnabled = cache.cooldownColorThresholdEnabled
     local colorThreshold = cache.cooldownColorThreshold
     local colorCfg = cache.cooldownColorThresholdColor
 
-    if colorEnabled and colorThreshold > 0 and colorCfg then
+    if colorThreshold > 0 and colorCfg then
         local color = CreateColor(colorCfg.r, colorCfg.g, colorCfg.b, colorCfg.a or 1)
 
         local activeIdx = 1
@@ -89,7 +88,7 @@ end
 
 function Formatter.Rebuild(styleCache)
     local decThreshold = styleCache.cooldownDecimalThreshold or 0
-    if decThreshold <= 0 and not styleCache.cooldownColorThresholdEnabled then
+    if decThreshold <= 0 and (styleCache.cooldownColorThreshold or 0) <= 0 then
         instance = nil
         return
     end

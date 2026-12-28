@@ -783,7 +783,7 @@ FeedStackGlow = function(frame)
         state.width, state.height, state.pad = width, height, pad
     end
     local applications = ReadBuffApplications(frame)
-    if CDM.useCooldownMirrors and frameData.cdmCooldownMirror
+    if CDM.is122 and not frame.isCustomBuff
         and (IsSecret(applications) or (applications == nil and IsSecret(frame.auraInstanceID))) then
         if not state.engineHost then
             state.engineHost = CreateFrame("Frame", nil, frame)
@@ -828,7 +828,7 @@ FeedStackGlow = function(frame)
             state.gate.bar:SetValue(applications)
             if state.operator == "eq" then state.gate2.bar:SetValue(applications) end
         end
-    elseif CDM.useCooldownMirrors then
+    elseif CDM.is122 then
         -- 12.2 application counts are not tagged Quantity.
         StopStackGlow(state)
         return
@@ -903,18 +903,6 @@ function Glow:RefreshActiveGlows()
     end
 end
 
-function CDM.RetireMirrorGlow(frame)
-    HideCustomGlow(frame)
-    Glow:RequestBuffGlow(frame, false)
-end
-
-local function AlertTarget(frame)
-    if not CDM.useCooldownMirrors then return frame end
-    if not frame then return end
-    -- Ignore unrelated action buttons and unbound pooled items.
-    return CDM.GetCooldownMirror(frame)
-end
-
 function Glow:HookAlertManager()
     if self.alertManagerHooked then return end
 
@@ -922,7 +910,6 @@ function Glow:HookAlertManager()
     if not alertManager then return end
 
     hooksecurefunc(alertManager, "ShowAlert", function(_, frame)
-        frame = AlertTarget(frame)
         if not frame or not IsSupportedGlowFrame(frame) then return end
 
         pendingHideFrames[frame] = nil
@@ -947,7 +934,6 @@ function Glow:HookAlertManager()
     end)
 
     hooksecurefunc(alertManager, "HideAlert", function(_, frame)
-        frame = AlertTarget(frame)
         if not frame or not IsSupportedGlowFrame(frame) then return end
 
         HideBlizzardGlow(frame)

@@ -131,10 +131,9 @@ function CDM:SetupViewer(vName)
     local v = _G[vName]
     if not v then return end
 
-    if CDM.useCooldownMirrors then
-        CDM.SetupCooldownMirrors(v, vName)
-    elseif v.OnAcquireItemFrame then
+    if v.OnAcquireItemFrame then
         hooksecurefunc(v, "OnAcquireItemFrame", function(_, itemFrame)
+            if not CDM.CanAccessViewerObject(itemFrame) then return end
             InstallScaleLockHook(itemFrame)
             local fd = CDM.GetFrameData(itemFrame)
             if CDM.Glow then CDM.Glow:RetireBuffStackGlow(itemFrame) end
@@ -166,8 +165,8 @@ function CDM:SetupViewer(vName)
                     if not fd2 or not fd2.cdmAnchor then return end
                     local a = fd2.cdmAnchor
                     if relativeTo == a[2] then return end
-                    if fd2.buffSlotSource and InCombatLockdown() and frame:IsProtected() then
-                        CDM.combatDirtyViewers[VIEWERS.BUFF] = true
+                    if InCombatLockdown() and frame:IsProtected() then
+                        CDM.combatDirtyViewers[vName] = true
                         return
                     end
                     RawClearAllPoints(frame)
@@ -218,11 +217,6 @@ function CDM:SetupViewer(vName)
             self:UpdateEditModeSelectionOverlay(vName)
         end
     end)
-
-    if CDM.useCooldownMirrors then
-        self:ForceReanchor(v)
-        return
-    end
 
     hooksecurefunc(v, "RefreshLayout", function()
         self:ForceReanchor(v)
@@ -539,15 +533,15 @@ function CDM:OnEnable()
     SLASH_CEDM1 = "/cedm"
     SlashCmdList["CEDM"] = function(message)
         if CDM.PerfCommand(message) then return end
-        if CDM.PrintMirrorStatus and message and message:lower():match("^%s*status%s*$") then
-            CDM.PrintMirrorStatus()
+        if CDM.PrintViewerStatus and message and message:lower():match("^%s*status%s*$") then
+            CDM.PrintViewerStatus()
             return
         end
         CDM:RequestConfigOpen("slash", nil)
     end
 
     CreateBuffContainers()
-    if not CDM.useCooldownMirrors then SetupMixinHooks() end
+    SetupMixinHooks()
     for _, vName in ipairs(ALL_VIEWER_NAMES) do
         self:SetupViewer(vName)
     end
@@ -571,5 +565,6 @@ function CDM:OnEnable()
         end
         self:FlushDeferredRefresh()
         FlushCombatDirtyViewers()
+        if CDM.is122 then CDM.RefreshViewerChargeAlphas() end
     end)
 end

@@ -1248,7 +1248,6 @@ local function ConvertResources(section, ctx, data)
     local rb = type(section) == "table" and section.resourceBar
     if type(rb) ~= "table" then return end
     local report, specID, class = ctx.report, ctx.specID, ctx.class
-    if type(rb.enabled) == "boolean" then data.resourcesEnabled = rb.enabled end
 
     -- SCM's primary bar shows UnitPowerType; the secondary shows the spec's
     -- class resource (Modules/resourcebar.lua:1334-1476).
@@ -1350,6 +1349,7 @@ local function ConvertResources(section, ctx, data)
     elseif class == "ROGUE" or class == "DRUID" then
         BarSettings(data, class, "ComboPoints").overflowingColor = Color(rb.comboPointsOverflowColor)
     end
+    if rb.enabled == false then CDM:DisableProfileResourceBars(data) end
     if rb.hideWhileDead or rb.hideWhileInVehicle or rb.hideWhileResting or rb.useCustomVisibilityCondition then
         report:Skip(L["Resource bar visibility conditions (dead, vehicle, resting, macro)"])
     end

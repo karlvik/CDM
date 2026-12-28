@@ -581,7 +581,8 @@ function CDM:UpdateBuffContainerPosition()
 
     local db = CDM.db
     local target = db and db.buffAnchorTarget or "screen"
-    if target ~= "screen" and not (db.moveBuffsDown and db.resourcesEnabled ~= false) then
+    local moveBuffsDown = db and db.moveBuffsDown and CDM:HasEnabledResourceBars()
+    if target ~= "screen" and not moveBuffsDown then
         local frame = ResolveBuffAnchorFrame(target)
         if frame then
             buffContainer:ClearAllPoints()
@@ -593,7 +594,7 @@ function CDM:UpdateBuffContainerPosition()
         CDM.UnregisterTrackerPositionCallback("CDM_BuffViewer")
     end
 
-    if db and db.moveBuffsDown and db.resourcesEnabled ~= false then
+    if moveBuffsDown then
         local fallback = db.moveBuffsDownFallback or "lastResource"
         local allowHidden = fallback == "lastResource"
         local topBar = CDM.ResolveResourcesAnchor and CDM.ResolveResourcesAnchor(allowHidden)
@@ -622,7 +623,7 @@ end
 function CDM:ReanchorContainer(vName)
     local container = self.anchorContainers and self.anchorContainers[vName]
     if not container then return end
-    if InCombatLockdown() and (not CDM.useCooldownMirrors or container:IsProtected()) then
+    if InCombatLockdown() then
         self.combatDirtyViewers[vName] = true
         return
     end
@@ -915,11 +916,11 @@ local function PlaceIconTopLeft(frame, container, x, y, viewer)
     end
 
     local fd = GetFrameData(frame)
-    if fd.cdmCooldownBuffSpellID and InCombatLockdown() and (not fd.cdmCooldownMirror or frame:IsProtected()) then
+    if fd.cdmCooldownBuffSpellID and InCombatLockdown() then
         CDM.combatDirtyViewers[VIEWERS.ESSENTIAL] = true
         return
     end
-    if viewer and not fd.cdmCooldownMirror and frame:GetParent() ~= viewer and not fd.cdmCooldownBuffSpellID then
+    if viewer and frame:GetParent() ~= viewer and not fd.cdmCooldownBuffSpellID then
         frame:SetParent(UIParent)
     end
     SetCdmAnchor(fd, "TOPLEFT", container, "TOPLEFT", x, y)
@@ -1228,7 +1229,7 @@ function CDM:PositionEssentialOrUtilityIcons(icons, viewer, vName)
         )
     end
 
-    local inCombat = InCombatLockdown() and (not CDM.useCooldownMirrors or container:IsProtected())
+    local inCombat = InCombatLockdown()
     local gap = Snap(spacing or 0)
 
     if useMeasuredHorizontalLayout and scratchPlacementsCount > 0 then
@@ -1322,10 +1323,6 @@ function CDM:PositionEssentialOrUtilityIcons(icons, viewer, vName)
         end
     end
 
-    if CDM.useCooldownMirrors then
-        if inCombat then CDM.combatDirtyViewers[vName] = true end
-        return
-    end
     if not inCombat then
         local viewerFrame = _G[vName]
         if viewerFrame then
@@ -1470,7 +1467,6 @@ function CDM:PositionBuffBarFrames(viewer, vName)
         if mirrored and mirrored[frame] then
             frame:SetAlpha(0)
         elseif frame:IsShown() then
-            if CDM.useCooldownMirrors then frame:SetAlpha(1) end
             bars[#bars + 1] = frame
         elseif frame.cooldownInfo then
             self:ApplyBarStyle(frame, vName)
@@ -1509,7 +1505,7 @@ function CDM:PositionBuffBarFrames(viewer, vName)
                 frameWidth = effectiveWidth
 
                 local overridePos = (iconPosition == "HIDDEN") and "HIDDEN" or nil
-                if not CDM.useCooldownMirrors and frame:GetParent() ~= container then
+                if frame:GetParent() ~= container then
                     frame:SetParent(container)
                 end
                 SetupBarFrame(frame, containerLevel, frameWidth, barHeight)
@@ -1531,7 +1527,7 @@ function CDM:PositionBuffBarFrames(viewer, vName)
                 else
                     dualIconPosition = isLeft and "RIGHT" or "LEFT"
                 end
-                if not CDM.useCooldownMirrors and frame:GetParent() ~= container then
+                if frame:GetParent() ~= container then
                     frame:SetParent(container)
                 end
                 SetupBarFrame(frame, containerLevel, frameWidth, barHeight)
@@ -1552,7 +1548,7 @@ function CDM:PositionBuffBarFrames(viewer, vName)
         for i, frame in ipairs(bars) do
             local offset = (i - 1) * (barHeight + spacing)
 
-            if not CDM.useCooldownMirrors and frame:GetParent() ~= container then
+            if frame:GetParent() ~= container then
                 frame:SetParent(container)
             end
             SetupBarFrame(frame, containerLevel, effectiveWidth, barHeight)

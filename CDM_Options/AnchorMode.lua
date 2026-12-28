@@ -313,7 +313,7 @@ local function AddViewerEntries()
 end
 
 local function AddResourceEntries()
-    if CDM.db.resourcesEnabled == false or not CDM.resourceBars then return end
+    if not CDM:HasEnabledResourceBars() or not CDM.resourceBars then return end
     for powerType, bar in pairs(CDM.resourceBars) do
         local anchorTo = bar and bar.barKey and CDM:GetBarSetting(bar.barKey, "anchorTo")
         local independentlyAnchored = not anchorTo or anchorTo == "screen"

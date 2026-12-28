@@ -148,7 +148,7 @@ local function AddFrameIDs(include, frame, claimed, owner)
 end
 
 -- 12.2 binds the fill and countdown to the same engine button.
-if CDM.useCooldownMirrors then
+if CDM.is122 then
     CDM.AuraFormats = {
         AddVariants = AddVariants, AddFrameIDs = AddFrameIDs,
         Decimal = GetDecimalFormatter, Bind = SetDurationTextSafe, Options = BuildDurationTextOpts,

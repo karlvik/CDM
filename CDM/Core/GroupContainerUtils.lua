@@ -50,7 +50,7 @@ function CDM.GroupContainerUtils.ResolveExternalAnchorTarget(anchorTarget)
     if not EXTERNAL_TARGETS[anchorTarget] then return nil end
     if anchorTarget == "castBar" then
         if CDM.castBarContainer then return CDM.castBarContainer, true end
-    elseif not (CDM.db and CDM.db.resourcesEnabled == false) and CDM.ResolveResourcesAnchor then
+    elseif CDM:HasEnabledResourceBars() and CDM.ResolveResourcesAnchor then
         local bar = CDM.ResolveResourcesAnchor(true)
         if bar then return bar, true end
     end

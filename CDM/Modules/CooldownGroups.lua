@@ -404,8 +404,7 @@ function CDM:PositionCooldownGroupFrames(groupIndex, frames)
             self:ApplyPromotedBuffOverrides(frame)
         end
 
-        if GetFrameData(frame).cdmCooldownBuffSpellID and InCombatLockdown()
-            and (not CDM.useCooldownMirrors or frame:IsProtected()) then
+        if GetFrameData(frame).cdmCooldownBuffSpellID and InCombatLockdown() then
             CDM.combatDirtyViewers[VIEWERS.ESSENTIAL] = true
         else
             frame:ClearAllPoints()

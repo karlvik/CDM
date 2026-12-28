@@ -42,7 +42,7 @@ local function Catalog(add, spec)
 
     local style = Section("border")
     style("Global Font", "Font", "Font Outline")
-    style("Cooldown Timer", "Show decimals below", "Color below threshold", "Threshold (seconds)", "Color")
+    style("Formatting", "Show decimals below", "Color below (seconds)", "Color", "Hide zero charges")
     style("Border Settings", "Border Texture", "Border Color", "Border Size", "Border Offset X", "Border Offset Y")
     style("Cooldown Swipe", "Hide GCD Swipe", "Swipe Color", "Swipe Opacity")
     style("Press Overlay", "Enable Press Overlay", "Color Tint", "Tint Color")
@@ -101,7 +101,7 @@ local function Catalog(add, spec)
     stack("Tick Marks", "At stacks:", "Tick Width", "Tick Color")
 
     local resources = Section("resources")
-    resources(nil, "Enabled", "Enable Resources", "Resource")
+    resources(nil, "Enabled", "Resource")
     local appearance = Section("resources", "appearance", "Appearance")
     appearance("Colors", "Bar Color", "Background")
     appearance("Border", "Show Border", "Border Thickness", "Border Color")
@@ -134,8 +134,7 @@ local function Catalog(add, spec)
             elseif key == "HolyPower" then
                 specific("Holy Power Effects", "Change color on Divine Purpose", "Divine Purpose Color")
             elseif key == "Essence" then
-                specific("Essence Effects", "Nearly Capped", "Capped", "Capped / nearly capped colors", "Glow on Essence Burst",
-                    "Change color on Essence Burst", "Essence Burst Color")
+                specific("Essence Effects", "Change color on Essence Burst", "Essence Burst Color")
             elseif key == "IgnorePain" then
                 specific("Textures", "Hide Icon")
             elseif key == "Mana" or key == "TipOfTheSpear" then
@@ -261,7 +260,6 @@ end
 -- belongs to the nearest preceding section in the same column.
 local function FindTarget(root, entry)
     if entry.page == "resources" and not entry.tab and root.controls then
-        if entry.label == L["Enable Resources"] then return root.controls.resourcesEnabled end
         if entry.label == L["Resource"] then return root.controls.resourceDropdown end
     end
     local targets, heading, fallback = {}
