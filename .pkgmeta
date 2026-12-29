@@ -9,6 +9,7 @@ manual-changelog: CDM/CDM/CHANGELOG.md
 
 
 ignore:
+ - CDM/Core/Performance.lua
  - tests/
  - .vscode/
  - .claude/

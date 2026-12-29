@@ -163,4 +163,6 @@ function CDM.UnwatchAllSpellStates(ownerKey)
     end
 end
 
+--@do-not-package@
 CDM.PerfBind("Tracker.spells", DoDispatchSpellWatchers, function(fn) DoDispatchSpellWatchers = fn end)
+--@end-do-not-package@

@@ -33,7 +33,9 @@ function CDM.CreateTracker(config)
     local cfgGetEntries = config.GetEntries
     local cfgPlayerHasAbility = config.PlayerHasAbility
     local cfgUpdateIcon = config.UpdateIcon
+    --@do-not-package@
     CDM.PerfBind(viewerName .. ".UpdateIcon", cfgUpdateIcon, function(fn) cfgUpdateIcon = fn end)
+    --@end-do-not-package@
     local cfgResetFrame = config.resetFrame
     local cfgOnEntriesChanged = config.onEntriesChanged
     local cfgUpdateContainerPosition = config.UpdateContainerPosition

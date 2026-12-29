@@ -1578,7 +1578,9 @@ local function Rebuild()
         local entry = entries[i]
         local cfg = entry.bar
         local host = GetHostFor(entry)
+        --@do-not-package@
         if CDM.PerfCount then CDM.PerfCount(barFrames[i] and "Bar.reused" or "Bar.created") end
+        --@end-do-not-package@
         local bar = barFrames[i] or CreateBar(i, host)
         bar._nameSet = nil
         bar._lastIconSID = nil
@@ -1761,9 +1763,11 @@ CDM:RegisterEvent("PLAYER_REGEN_DISABLED", function()
     Wake()
 end)
 
+--@do-not-package@
 CDM.PerfBind("Bars.Tick", Tick, function(fn) Tick = fn end)
 CDM.PerfBind("Bars.AssignFramesToConfigs", AssignFramesToConfigs, function(fn) AssignFramesToConfigs = fn end)
 CDM.PerfBind("Bars.RenderEntry", RenderEntry, function(fn) RenderEntry = fn end)
 CDM.PerfBind("Bars.Rebuild", Rebuild, function(fn)
     Rebuild, CDM.BuffBarTimers_Rebuild = fn, fn
 end)
+--@end-do-not-package@

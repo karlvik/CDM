@@ -433,7 +433,9 @@ function CDM.RegisterTrackerEvents(tracker, events, playerEvent, handler)
     for _, event in ipairs(events) do CDM:RegisterEvent(event, Dispatch) end
     local units = CreateFrame("Frame")
     units:SetScript("OnEvent", function(_, event, ...)
+        --@do-not-package@
         if CDM.PerfCount then CDM.PerfCount("Tracker." .. event) end
+        --@end-do-not-package@
         Dispatch(event, ...)
     end)
     units:RegisterUnitEvent(playerEvent, "player")
@@ -469,7 +471,9 @@ end
 
 function CDM.AcquireFromTrackerPool(pool, container, namePrefix, id, opts)
     local frame = table.remove(pool)
+    --@do-not-package@
     if CDM.PerfCount then CDM.PerfCount(frame and "Tracker.reused" or "Tracker.created") end
+    --@end-do-not-package@
     if frame then
         frame:SetParent(container)
         frame:ClearAllPoints()

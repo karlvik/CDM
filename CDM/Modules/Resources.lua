@@ -21,7 +21,9 @@ local resEventFrame = CreateFrame("Frame")
 local resEventHandlers = {}
 
 resEventFrame:SetScript("OnEvent", function(self, event, ...)
+    --@do-not-package@
     if CDM.PerfCount then CDM.PerfCount("Resources." .. event) end
+    --@end-do-not-package@
     local handler = resEventHandlers[event]
     if handler then handler(event, ...) end
 end)
@@ -2394,9 +2396,11 @@ CDM._Res = {
 CDM.ReconcileResources = ReconcileResources
 CDM.OnResourcesProfileApplied = OnResourcesProfileApplied
 
+--@do-not-package@
 CDM.PerfBind("Resources.UpdateBarValue", UpdateBarValue, function(fn)
     UpdateBarValue, CDM._Res.UpdateBarValue = fn, fn
 end)
 CDM.PerfBind("Resources.UpdateBarPositions", UpdateBarPositions, function(fn)
     UpdateBarPositions, CDM._Res.UpdateBarPositions = fn, fn
 end)
+--@end-do-not-package@

@@ -579,7 +579,9 @@ function CDM:InitializeCustomBuffs()
     }
     playerEvents = CreateFrame("Frame")
     playerEvents:SetScript("OnEvent", function(_, event, ...)
+        --@do-not-package@
         if CDM.PerfCount then CDM.PerfCount("CustomBuff." .. event) end
+        --@end-do-not-package@
         handlers[event](event, ...)
     end)
     for event in pairs(handlers) do playerEvents:RegisterUnitEvent(event, "player") end
@@ -595,5 +597,7 @@ CDM:RegisterRefreshCallback("customBuffs", function()
     CDM:UpdateCustomBuffs()
 end, 50, { "BUFF_DATA", "LAYOUT", "STYLE" })
 
+--@do-not-package@
 CDM.PerfBind("CustomBuffs.SeedBloodlust", SeedBloodlust, function(fn) SeedBloodlust = fn end)
 CDM.PerfBind("CustomBuffs.ActivateCustomBuff", ActivateCustomBuff, function(fn) ActivateCustomBuff = fn end)
+--@end-do-not-package@

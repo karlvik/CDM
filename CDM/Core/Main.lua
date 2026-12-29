@@ -529,10 +529,14 @@ local function RegisterRefreshCallbacks()
 end
 
 function CDM:OnEnable()
+    --@do-not-package@
     if CDM.SetupPerfMethods then CDM.SetupPerfMethods() end
+    --@end-do-not-package@
     SLASH_CEDM1 = "/cedm"
     SlashCmdList["CEDM"] = function(message)
+        --@do-not-package@
         if CDM.PerfCommand(message) then return end
+        --@end-do-not-package@
         if CDM.PrintViewerStatus and message and message:lower():match("^%s*status%s*$") then
             CDM.PrintViewerStatus()
             return

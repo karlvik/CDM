@@ -34,7 +34,9 @@ function CDM:RegisterEvent(event, handler)
 end
 
 local function DispatchEvent(self, event, ...)
+    --@do-not-package@
     if self.PerfCount then self.PerfCount(event) end
+    --@end-do-not-package@
     local handlers = self.eventHandlers[event]
     if handlers then
         for i = 1, #handlers do
@@ -134,7 +136,9 @@ end
 -- Isolated: one erroring entry would otherwise abort the loop and silently stop
 -- every later callback. The error still surfaces via geterrorhandler.
 local function RunEntry(entry)
+    --@do-not-package@
     if CDM.PerfCount then CDM.PerfCount("Refresh." .. entry.id) end
+    --@end-do-not-package@
     local ok, err = pcall(entry.callback)
     if not ok then
         geterrorhandler()("CDM refresh callback '" .. tostring(entry.id) .. "': " .. tostring(err))
@@ -171,11 +175,13 @@ local function ExecuteRefreshCallbacks()
     end
 end
 
+--@do-not-package@
 function CDM.BindRefreshPerf()
     CDM.PerfBind("Refresh.dispatch", ExecuteRefreshCallbacks, function(fn) ExecuteRefreshCallbacks = fn end)
     CDM.PerfBind("Events.dispatch", DispatchEvent, function(fn) CDM:SetScript("OnEvent", fn) end)
     CDM.BindRefreshPerf = nil
 end
+--@end-do-not-package@
 
 refreshThrottleFrame:SetScript("OnUpdate", function(self)
     if refreshPending then
@@ -204,6 +210,7 @@ end
 
 function CDM:Refresh(...)
     local n = select("#", ...)
+    --@do-not-package@
     if CDM.PerfCount then
         CDM.PerfCount("Refresh.requests")
         if n == 0 then
@@ -212,10 +219,13 @@ function CDM:Refresh(...)
             CDM.PerfCount("Refresh.caller." .. caller)
         end
     end
+    --@end-do-not-package@
     if n == 0 then
         if CDM.loginFinished and InCombatLockdown() and not refreshAll then
             deferredFullRefresh = true
+            --@do-not-package@
             if CDM.PerfCount then CDM.PerfCount("Refresh.deferred") end
+            --@end-do-not-package@
             return
         end
         deferredFullRefresh = false
@@ -230,7 +240,9 @@ end
 
 function CDM:FlushDeferredRefresh()
     if deferredFullRefresh and not InCombatLockdown() then
+        --@do-not-package@
         if CDM.PerfCount then CDM.PerfCount("Refresh.combatExit") end
+        --@end-do-not-package@
         self:RefreshAllForSetup()
     end
 end

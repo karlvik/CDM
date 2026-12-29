@@ -2,7 +2,7 @@
 ## IconTexture: Interface/AddOns/CDM/Media/Textures/AddonIcon
 ## Notes: Cooldown Manager
 ## Author: Citrongroda
-## Version: 1.20
+## Version: 1.21
 ## Interface: 120007, 120100, 120105, 120200
 ## DefaultState: enabled
 ## SavedVariables: CDM_RebornDB

@@ -1068,7 +1068,9 @@ function CDM:CreatePlayerCastBar()
     end
 
     f:SetScript("OnEvent", function(frame, event, unit, a, b, c, d, e)
+        --@do-not-package@
         if CDM.PerfCount then CDM.PerfCount("Cast." .. event) end
+        --@end-do-not-package@
         if event == "UNIT_SPELLCAST_START"
             or event == "UNIT_SPELLCAST_CHANNEL_START"
             or event == "UNIT_SPELLCAST_EMPOWER_START" then
@@ -1168,6 +1170,7 @@ end, 55, { "STYLE", "LAYOUT" })
 
 CDM.ResolveResourcesAnchor = ResolveResourcesAnchor
 
+--@do-not-package@
 CDM.PerfBind("Cast.RefreshBarData", RefreshBarData, function(fn) RefreshBarData = fn end)
 
 CDM.PerfBind("Cast.OnUpdate", OnUpdate, function(fn)
@@ -1175,3 +1178,4 @@ CDM.PerfBind("Cast.OnUpdate", OnUpdate, function(fn)
     if frame and frame:GetScript("OnUpdate") == OnUpdate then frame:SetScript("OnUpdate", fn) end
     OnUpdate = fn
 end)
+--@end-do-not-package@

@@ -890,4 +890,6 @@ end
 CDM.ReconcileCustomCooldowns = ReconcileCustomCooldowns
 CDM.OnCustomCooldownsProfileApplied = OnCustomCooldownsProfileApplied
 
+--@do-not-package@
 CDM.PerfBind("CustomCooldowns.UpdateIcon", UpdateIcon, function(fn) UpdateIcon = fn end)
+--@end-do-not-package@

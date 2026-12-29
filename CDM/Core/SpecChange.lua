@@ -40,7 +40,9 @@ function CDM:InitializeSpecChangeSystem()
             self.pendingTalentChange, self.pendingSpecChange = false, false
             isFullSpecChange = false
             backstopToken = backstopToken + 1
+            --@do-not-package@
             if CDM.PerfCount then CDM.PerfCount("Spec.combatCoalesced") end
+            --@end-do-not-package@
             return
         end
 
@@ -71,7 +73,9 @@ function CDM:InitializeSpecChangeSystem()
             if reconcileOnly then
                 self:Refresh("LAYOUT", "TRACKERS")
             else
+                --@do-not-package@
                 if CDM.PerfCount then CDM.PerfCount("Spec.fullRefresh") end
+                --@end-do-not-package@
                 if wasFullSpecChange then self:RefreshAllForSetup() else self:Refresh() end
             end
         else

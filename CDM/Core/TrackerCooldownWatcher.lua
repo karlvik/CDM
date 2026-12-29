@@ -248,4 +248,6 @@ function CDM.UnwatchAllCooldowns(ownerKey)
     end
 end
 
+--@do-not-package@
 CDM.PerfBind("Tracker.items", DoEvaluateCooldownWatches, function(fn) DoEvaluateCooldownWatches = fn end)
+--@end-do-not-package@

@@ -245,7 +245,9 @@ local function CreateSlot(record, ids, unit)
     proxy:SetFrameLevel(record.rect:GetFrameLevel() + 1)
     Place(record)
     local container = CreateFrame("AuraContainer", nil, proxy, "CustomAuraContainerTemplate")
+    --@do-not-package@
     if CDM.PerfCount then CDM.PerfCount("Aura.containerCreated") end
+    --@end-do-not-package@
     record.container = container
     container:ClearAllPoints()
     container:SetSize(1, 1)
@@ -338,7 +340,9 @@ local function Sync(frame, rebuild)
                 return
             end
         else
+            --@do-not-package@
             if CDM.PerfCount then CDM.PerfCount("Aura.rebuild") end
+            --@end-do-not-package@
             Release(record)
         end
     end
@@ -358,7 +362,9 @@ local function Sync(frame, rebuild)
             StandDown(record)
             pending[frame] = pending[frame] or true
             Schedule()
+            --@do-not-package@
             if CDM.PerfCount then CDM.PerfCount("Aura.creationQueued") end
+            --@end-do-not-package@
             return
         end
         local ids = {}
@@ -397,7 +403,9 @@ end
 local function Flush()
     creationDeadline = nil
     scheduled = false
+    --@do-not-package@
     if CDM.PerfCount and restyle then CDM.PerfCount("Aura.fullRestyle") end
+    --@end-do-not-package@
     local rebuild, move = restyle, positions
     restyle, positions = nil, nil
     -- Hooks fired by this batch enqueue work for the next frame. Never
@@ -548,7 +556,9 @@ CDM:RegisterEvent("PLAYER_TARGET_CHANGED", function()
     end
 end)
 
+--@do-not-package@
 CDM.PerfBind("Aura.Flush", Flush, function(fn) Flush = fn end)
 CDM.PerfBind("Aura.Sync", Sync, function(fn) Sync = fn end)
 CDM.PerfBind("Aura.Place", Place, function(fn) Place = fn end)
 CDM.PerfBind("Aura.CreateSlot", CreateSlot, function(fn) CreateSlot = fn end)
+--@end-do-not-package@

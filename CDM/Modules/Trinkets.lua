@@ -510,4 +510,6 @@ CDM:RegisterRefreshCallback("trinketSpellSettings", function()
     CDM:UpdateTrinkets(true)
 end, 46, { "CD_DATA" })
 
+--@do-not-package@
 CDM.PerfBind("Trinkets.UpdateIcon", UpdateIcon, function(fn) UpdateIcon = fn end)
+--@end-do-not-package@
