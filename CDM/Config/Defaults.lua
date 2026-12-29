@@ -273,6 +273,19 @@ CDM.defaults = {
     -- Per-class group-level resource settings (e.g. unified border)
     resourceGroupSettings = {},
 
+    -- Totem Bar settings
+    totemBarClasses = {},
+    totemBarVertical = false,
+    totemBarHorizontalGrowth = "RIGHT",
+    totemBarVerticalGrowth = "DOWN",
+    totemBarIconWidth = 30,
+    totemBarIconHeight = 30,
+    totemBarSpacing = 2,
+    totemBarTimerSize = 11,
+    totemBarBorderColor = { r = 0, g = 0, b = 0, a = 1 },
+    totemBarOffsetX = 0,
+    totemBarOffsetY = -120,
+
     -- Player Cast Bar settings
     castBarEnabled = true,
     hideBlizzardCastBar = true,

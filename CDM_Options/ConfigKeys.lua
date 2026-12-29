@@ -11,6 +11,7 @@ ns.ConfigKeys = {
         "bars",
         "resources",
         "castbar",
+        "totembar",
         "glow",
         "assist",
         "positions",
@@ -150,6 +151,15 @@ ns.ConfigKeys = {
                 "moveBuffsDown",
                 "moveBuffsDownOffset",
                 "moveBuffsDownFallback",
+            },
+        },
+        totembar = {
+            label = CDM.L["Totem Bar Settings"],
+            keys = {
+                "totemBarClasses", "totemBarVertical", "totemBarHorizontalGrowth",
+                "totemBarVerticalGrowth", "totemBarIconWidth", "totemBarIconHeight", "totemBarSpacing",
+                "totemBarTimerSize", "totemBarBorderColor",
+                "totemBarOffsetX", "totemBarOffsetY",
             },
         },
         castbar = {

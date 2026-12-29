@@ -15,6 +15,7 @@ local METADATA_KEYS = { version = true, addon = true, timestamp = true, profileN
 local IMPORT_STATUS_SUCCESS_DURATION = 3
 
 local LEGACY_MIGRATION_KEYS = {
+    "totemBarIconSize",
     "sizeBuffSecondary", "sizeBuffTertiary",
     "buffSecondaryOffsetX", "buffSecondaryOffsetY",
     "buffTertiaryOffsetX", "buffTertiaryOffsetY",

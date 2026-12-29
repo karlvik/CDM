@@ -23,4 +23,5 @@
     <Script file="BuffBarPreview.lua"/>
     <Script file="Bars.lua"/>
     <Script file="CastBar.lua"/>
+    <Script file="TotemBar.lua"/>
 </Ui>

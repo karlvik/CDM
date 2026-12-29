@@ -413,7 +413,7 @@ local function StripDefaultMatchingValues(profile)
     end
 end
 
-local DB_SCHEMA_VERSION = 49
+local DB_SCHEMA_VERSION = 52
 
 local LEGACY_RESOURCE_KEYS = {
     "resourcesBarHeight", "resourcesBar2Height", "resourcesBarWidth",
@@ -1686,6 +1686,33 @@ local PROFILE_MIGRATIONS = {
                 CDM:DisableProfileResourceBars(profile)
             end
             profile.resourcesEnabled = nil
+        end,
+    },
+    {
+        version = 50,
+        run = function(profile)
+            profile.totemBarShowTimer = nil
+            profile.totemBarTimerOutline = nil
+            profile.totemBarBorderSize = nil
+            profile.totemBarStrata = nil
+        end,
+    },
+    {
+        version = 51,
+        run = function(profile)
+            local size = profile.totemBarIconSize
+            if type(size) == "number" then
+                size = math.max(12, math.min(80, size))
+                profile.totemBarIconWidth = profile.totemBarIconWidth or size
+                profile.totemBarIconHeight = profile.totemBarIconHeight or size
+            end
+            profile.totemBarIconSize = nil
+        end,
+    },
+    {
+        version = 52,
+        run = function(profile)
+            profile.totemBarHideTooltips = nil
         end,
     },
 }

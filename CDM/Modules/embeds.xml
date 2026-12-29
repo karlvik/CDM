@@ -16,6 +16,7 @@
     <Script file="CastBarTicks.lua"/>
     <Script file="MassDisintegrate.lua"/>
     <Script file="PlayerCastBar.lua"/>
+    <Script file="TotemBar.lua"/>
     <Script file="PressOverlay.lua"/>
     <Script file="BuffBarModel.lua"/>
     <Script file="BuffBarTimers.lua"/>

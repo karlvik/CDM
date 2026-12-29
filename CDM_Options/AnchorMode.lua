@@ -494,6 +494,12 @@ local function ConfigureEntrySize(entry)
             CDM.InvalidateBuffBarEntries()
             CDM:Refresh("BUFF_DATA", "STYLE", "LAYOUT")
         end
+    elseif key == "totem_bar" then
+        items = { CDM.db }
+        widthKey, heightKey = "totemBarIconWidth", "totemBarIconHeight"
+        defaultWidth, defaultHeight = 30, 30
+        entry.sizeLimits = { width = { 12, 80 }, height = { 12, 80 } }
+        entry.refreshSize = function() CDM:Refresh("LAYOUT") end
     elseif key == "cast_bar" then
         items = { CDM.db }
         widthKey, heightKey = "castBarWidth", "castBarHeight"
@@ -617,6 +623,12 @@ local function BuildEntries()
     AddViewerEntries()
     AddResourceEntries()
     AddCastBarEntry()
+    if CDM.totemBarFrame and CDM.totemBarFrame:IsShown() then
+        AddEntry("totem_bar", L["Totem Bar"], CDM.totemBarFrame,
+            function() return CDM.db.totemBarOffsetX, CDM.db.totemBarOffsetY end,
+            function(x, y) CDM.db.totemBarOffsetX, CDM.db.totemBarOffsetY = x, y end,
+            function() CDM:UpdateTotemBar() end)
+    end
     AddGroupEntries("cooldown_group_", L["Cooldown Group"], CDM.cooldownGroupContainers, CDM.CooldownGroupSets,
         function() CDM:UpdateAllCooldownGroupContainers() end, CDM.cooldownGroupFrames)
     AddGroupEntries("buff_group_", L["Buff Group"], CDM.buffGroupContainers, CDM.BuffGroupSets,
@@ -1376,6 +1388,8 @@ local function GetSettingsTarget(key)
         end
     elseif key == "cast_bar" then
         return "castbar"
+    elseif key == "totem_bar" then
+        return "totembar"
     elseif resourceKey then
         return "resources", function()
             if ns.SelectResourceBar and ns.GetResourceBarClassKey then

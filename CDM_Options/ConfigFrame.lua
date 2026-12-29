@@ -22,6 +22,7 @@ local SCROLL_FRAME_NAMES = {
     resources = "CDM_ResourcesScrollFrame",
     bars = "CDM_BarsScrollFrame",
     castbar = "CDM_CastBarScrollFrame",
+    totembar = "CDM_TotemBarScrollFrame",
 }
 
 local function GetAddonVersionText()
@@ -177,7 +178,7 @@ end
 
 ns.ConfigCreatePage = CreateCategoryPage
 
-local navTabs = { "layout", "bars", "glow", "castbar", "resources", "border", "profiles" }
+local navTabs = { "layout", "bars", "glow", "castbar", "totembar", "resources", "border", "profiles" }
 
 local SIDEBAR_WIDTH = 180
 local SIDEBAR_PADDING = 16

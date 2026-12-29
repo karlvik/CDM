@@ -59,6 +59,11 @@ local function Catalog(add, spec)
         "Glow Color", "Custom Color", "Glow Opacity", "Glow Scale", "Glow Layer", "Lines", "Thickness",
         "Background Enabled", "Background Color", "Spark Count", "Glow Intensity")
 
+    local totem = Section("totembar")
+    totem(nil, "Enable Totem Bar for this class")
+    totem("Layout", "Orientation", "Growth Direction", "Icon Width", "Icon Height", "Spacing", "Font Size", "Border Color")
+    totem("Position", "X Offset", "Y Offset")
+
     local cast = Section("castbar")
     cast(nil, "Enable Cast Bar", "Show Preview", "Hide Blizzard Cast Bar")
     cast("Dimensions", "Width (0 = Auto)", "Match Utility Width", "Height")
