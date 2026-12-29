@@ -1711,6 +1711,23 @@ function CDM:RunProfileMigrations(profile, fromVersion, toVersion)
     end
 end
 
+-- Ayije shares migrations through 40. Only call this on a validated import
+-- copy. Its ungrouped stack has its own anchor and takes priority over groups.
+function CDM:ConvertAyijeProfile(profile, version)
+    NormalizeImportedProfile(profile)
+    self:RunProfileMigrations(profile, version, 41)
+    local groups = profile.buffBarGroups or {}
+    profile.buffBarGroups = nil
+    self:RunProfileMigrations(profile, 41, 42)
+    for specID, stack in pairs(profile.buffBarGroups or {}) do
+        if type(groups[specID]) ~= "table" then groups[specID] = {} end
+        table.insert(groups[specID], 1, stack[1])
+    end
+    profile.buffBarGroups = next(groups) and groups or nil
+    -- 43 reset all names as a CDM styling change. Keep Ayije's choices.
+    self:RunProfileMigrations(profile, 43)
+end
+
 local function RunDatabaseMigrations()
     local globalData = CDM_RebornDB.global
     local currentVersion = GetCurrentSchemaVersion(globalData)
@@ -2083,7 +2100,7 @@ function CDM:CheckSpecProfileSwitch(specIndex)
     return true
 end
 
-function CDM:ImportProfileData(profileName, profileData)
+function CDM:ImportProfileData(profileName, profileData, schemaVersion)
     if type(profileName) ~= "string" or profileName == "" then
         return false, "invalid_profile_name"
     end
@@ -2098,7 +2115,7 @@ function CDM:ImportProfileData(profileName, profileData)
         rebuildOptions = true,
         targetTab = "importexport",
         updateCurrentSpecProfile = true,
-        fromSchemaVersion = 0,
+        fromSchemaVersion = schemaVersion or 0,
     })
     if not ok then
         return false, err or "apply_failed"

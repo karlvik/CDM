@@ -4,7 +4,8 @@ local CDM = _G[AddonName]
 CDM.ProfileIO = CDM.ProfileIO or {}
 local ProfileIO = CDM.ProfileIO
 
-local WIRE_PREFIX = "!ACDM:"
+local WIRE_PREFIX = "!CDM:"
+local LEGACY_PREFIX = "!ACDM:"
 
 local function CopyValue(value)
     if type(value) == "table" then
@@ -19,6 +20,9 @@ local function NormalizeWireString(profileString)
 
     local normalized = profileString:gsub("[%s%z]", "")
     local _, prefixEnd = normalized:find(WIRE_PREFIX, 1, true)
+    if not prefixEnd then
+        _, prefixEnd = normalized:find(LEGACY_PREFIX, 1, true)
+    end
     if prefixEnd then
         normalized = normalized:sub(prefixEnd + 1)
     end
@@ -93,6 +97,7 @@ function ProfileIO:ExportLegacyProfile(profileData, profileName)
     local now = time()
     local payload = {
         profile_export_version = 1,
+        schemaVersion = CDM:GetProfileSchemaVersion(),
         name = profileName,
         profileName = profileName,
         data = CDM:DeepCopy(profileData),
@@ -144,6 +149,7 @@ function ProfileIO:ExportSegmentedProfile(profileData, selectedCategories, categ
     local now = time()
     local payload = {
         profile_export_version = 1,
+        schemaVersion = CDM:GetProfileSchemaVersion(),
         profileName = profileName,
         toc_version = select(4, GetBuildInfo()),
         addon_version = C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata(AddonName, "Version") or nil,
@@ -256,6 +262,7 @@ function ProfileIO:BuildImportProfile(payload, addonName, defaults, categoryDefs
     end
 
     local requestedName = payload.profileName or payload.name or "Imported"
+    if type(requestedName) ~= "string" then return nil, { code = "invalid_profile_data" } end
     local profileName = ResolveImportedProfileName(requestedName, existingProfiles)
 
     return {

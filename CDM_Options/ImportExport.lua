@@ -141,9 +141,6 @@ local function MapImportErrorCode(errCode)
     if errCode == "apply_failed" then
         return L["Failed to import profile"]
     end
-    if errCode == "invalid_blizzard_tracking" then
-        return L["Invalid Blizzard cooldown tracking data"]
-    end
     return L["Invalid profile data"]
 end
 
@@ -214,148 +211,6 @@ local function CaptureBlizzardTracking()
     return { version = 1, specID = specID, entries = entries }
 end
 
-local function ValidateBlizzardTracking(value)
-    if value == nil then return nil end
-    if type(value) ~= "table" or value.version ~= 1 or not SafeID(value.specID)
-        or type(value.entries) ~= "table" then return nil, "invalid_blizzard_tracking" end
-    local entryCount = 0
-    for key in pairs(value.entries) do
-        if type(key) ~= "number" or key < 1 or key > 4096 or key ~= math.floor(key) then
-            return nil, "invalid_blizzard_tracking"
-        end
-        entryCount = entryCount + 1
-    end
-    if entryCount ~= #value.entries then return nil, "invalid_blizzard_tracking" end
-    local result, seen = { version = 1, specID = value.specID, entries = {} }, {}
-    for _, entry in ipairs(value.entries) do
-        if type(entry) ~= "table" or not TRACKED_CATEGORIES[entry.category]
-            or entry.cooldownID ~= nil and not SafeID(entry.cooldownID)
-            or entry.spellID ~= nil and not SafeID(entry.spellID)
-            or entry.cooldownID == nil and entry.spellID == nil then
-            return nil, "invalid_blizzard_tracking"
-        end
-        local identity = entry.cooldownID or -entry.spellID
-        if not seen[identity] then
-            result.entries[#result.entries + 1] = {
-                cooldownID = entry.cooldownID, spellID = entry.spellID, category = entry.category,
-            }
-            seen[identity] = true
-        end
-    end
-    return result
-end
-
-local function InferGroupTracking(profileData)
-    local specID = SafeID(CDM:GetCurrentSpecID())
-    if not specID or type(profileData) ~= "table" then return nil end
-    local categories = Enum and Enum.CooldownViewerCategory
-    if not categories then return nil end
-    local result, seen = { version = 1, specID = specID, entries = {} }, {}
-    for _, definition in ipairs({ { "cooldownGroups", categories.Essential }, { "buffGroups", categories.TrackedBuff } }) do
-        local bySpec = profileData[definition[1]]
-        local groups = type(bySpec) == "table" and (bySpec[specID] or bySpec[tostring(specID)])
-        if type(groups) == "table" then
-            for _, group in ipairs(groups) do
-                if type(group) == "table" and type(group.spells) == "table" then
-                    for _, spellID in ipairs(group.spells) do
-                        if SafeID(spellID) and spellID < CDM.CONST.TRINKET_SENTINEL_BASE and not seen[spellID] then
-                            result.entries[#result.entries + 1] = { spellID = spellID, category = definition[2] }
-                            seen[spellID] = true
-                        end
-                    end
-                end
-            end
-        end
-    end
-    return #result.entries > 0 and result or nil
-end
-
-local function FindMissingBlizzardTracking(tracking)
-    if not tracking then return {}, 0 end
-    if tracking.specID ~= CDM:GetCurrentSpecID() then return nil, "spec_mismatch" end
-    local settings, provider = GetBlizzardProvider()
-    if not provider then return nil, "unavailable" end
-    local providerEntries = ReadProviderEntries(provider)
-    if not providerEntries then return nil, "unavailable" end
-    local byID, bySpell = {}, {}
-    for _, entry in ipairs(providerEntries) do
-        byID[entry.id] = entry.info
-        local spellID = SafeID(entry.info.spellID)
-        local active = IsTrackedCategory(entry.info.category)
-        if spellID and (not bySpell[spellID] or active) then bySpell[spellID] = entry.id end
-        if type(entry.info.linkedSpellIDs) == "table" then
-            for _, linkedID in ipairs(entry.info.linkedSpellIDs) do
-                linkedID = SafeID(linkedID)
-                if linkedID and (not bySpell[linkedID] or active) then bySpell[linkedID] = entry.id end
-            end
-        end
-    end
-    local missing, unresolved, seen = {}, 0, {}
-    for _, wanted in ipairs(tracking.entries) do
-        local cooldownID = wanted.cooldownID
-        local info = cooldownID and byID[cooldownID]
-        if wanted.spellID and (not info or SafeID(info.spellID) ~= wanted.spellID) then
-            cooldownID = bySpell[wanted.spellID]
-            info = cooldownID and byID[cooldownID]
-        end
-        if wanted.spellID and bySpell[wanted.spellID]
-            and IsTrackedCategory(byID[bySpell[wanted.spellID]].category) then
-            cooldownID = bySpell[wanted.spellID]
-            info = byID[cooldownID]
-        end
-        if info and not seen[cooldownID] then
-            seen[cooldownID] = true
-            local current = info.category
-            if current ~= nil and not (issecretvalue and issecretvalue(current))
-                and not IsTrackedCategory(current) then
-                local targetCategory = wanted.category
-                if not wanted.cooldownID and C_CooldownViewer
-                    and C_CooldownViewer.GetCooldownViewerCooldownInfo then
-                    local ok, native = pcall(C_CooldownViewer.GetCooldownViewerCooldownInfo, cooldownID)
-                    if ok and type(native) == "table" and IsTrackedCategory(native.category) then
-                        targetCategory = native.category
-                    end
-                end
-                missing[#missing + 1] = {
-                    cooldownID = cooldownID, spellID = SafeID(info.spellID) or wanted.spellID,
-                    category = targetCategory,
-                }
-            end
-        elseif not info then unresolved = unresolved + 1 end
-    end
-    return missing, unresolved, settings, provider
-end
-
-function API:GetMissingBlizzardTracking(prepared)
-    return FindMissingBlizzardTracking(prepared and prepared.blizzardTracking)
-end
-
-function API:AddMissingBlizzardTracking(prepared)
-    if InCombatLockdown() then return false, L["Cannot open config while in combat"] end
-    local missing, unresolved, settings, provider = self:GetMissingBlizzardTracking(prepared)
-    if not missing then
-        if unresolved == "spec_mismatch" then return false, L["Blizzard tracking belongs to another specialization."] end
-        return false, L["Blizzard cooldown settings are unavailable."]
-    end
-    local successStatus = Enum and Enum.CooldownLayoutStatus and Enum.CooldownLayoutStatus.Success
-    if not settings or not provider or not provider.SetCooldownToCategory or successStatus == nil then
-        return false, L["Blizzard cooldown settings are unavailable."]
-    end
-    local added, failed = 0, unresolved
-    for _, entry in ipairs(missing) do
-        local ok, status = pcall(provider.SetCooldownToCategory, provider, entry.cooldownID, entry.category)
-        if ok and status == successStatus then added = added + 1 else failed = failed + 1 end
-    end
-    -- Changing Blizzard's tracking from addon code taints the cooldown viewers
-    -- for the rest of the session; in combat they then fail on secret values.
-    -- Save without rebuilding the viewers here; the caller reloads the UI.
-    if added > 0 then
-        local ok = pcall(settings.SaveCurrentLayout, settings)
-        if not ok then return false, L["Blizzard cooldown tracking changed but could not be saved."] end
-    end
-    return true, string.format(L["Added %d spells to Blizzard tracking (%d unavailable)."], added, failed), added
-end
-
 local function GetCategoryOrder()
     if exportCategoryOrder and #exportCategoryOrder > 0 then
         return exportCategoryOrder
@@ -402,10 +257,78 @@ function API:ExportProfile(categories)
     return nil
 end
 
+local AYIJE_SCHEMA = 40
+local AYIJE_BORDERS = { Ayije_Thin = "CDM_Thin", Ayije_Empty = "CDM_Empty" }
+
+local function ImportSchema(payload)
+    local ayije = payload.addon == "Ayije_CDM"
+    local version = payload.schemaVersion
+    if version == nil then
+        -- Earlier single-profile exports omitted the database version.
+        local data = payload.data or payload
+        if type(data) ~= "table" then return 0 end
+        if not ayije then
+            if data.hideZeroCharges ~= nil then return 48 end
+            if data.castBarShowTicks ~= nil then return 47 end
+            if data.buffSpacing ~= nil then return 46 end
+        end
+        if payload.segments or data.buffBarGroups or data.cooldownColorThresholdEnabled ~= nil
+            or (ayije and payload.profile_export_version and not payload.version) then
+            return AYIJE_SCHEMA
+        end
+        return 0
+    end
+    local maximum = ayije and AYIJE_SCHEMA or API:GetProfileSchemaVersion()
+    if type(version) == "number" and version >= 0 and version <= maximum and version == math.floor(version) then
+        return version
+    end
+end
+
+local function CopyResourceBorders(profile)
+    local color, size = profile.borderColor, profile.borderSize
+    if color and color.r == 0 and color.g == 0 and color.b == 0 and color.a == 1 then color = nil end
+    if not color and (not size or size == 1) then return end
+    local settings = profile.resourceBarSettings or {}
+    profile.resourceBarSettings = settings
+    for class, bars in pairs(CDM.CLASS_BARS) do
+        settings[class] = settings[class] or {}
+        for _, key in ipairs(bars) do
+            local bar = settings[class][key] or {}
+            settings[class][key] = bar
+            if color and not bar.borderColor then bar.borderColor = CDM:DeepCopy(color) end
+            if size and size ~= 1 and not bar.borderThickness then bar.borderThickness = size end
+        end
+    end
+end
+
+local function ConvertAyije(payload, prepared, version)
+    local source, profile = payload.data or payload, prepared.profileData
+    local selected
+    if type(payload.segments) == "table" then
+        selected = {}
+        for _, id in ipairs(payload.segments) do selected[id] = true end
+    end
+    -- Saved profiles omit defaults. A partial export must only inherit
+    -- Ayije defaults for categories the sender actually included.
+    if not selected or selected.bars then
+        if profile.buffBarIconGap == nil then profile.buffBarIconGap = 1 end
+        if profile.buffBarShowName == nil then profile.buffBarShowName = true end
+        profile.buffBarColor = profile.buffBarColor or { r = 0.4, g = 0.6, b = 0.9, a = 1 }
+        profile.buffBarBackgroundColor = profile.buffBarBackgroundColor or { r = 0.1, g = 0.1, b = 0.1, a = 0.8 }
+    end
+    if not selected or selected.castbar then
+        if profile.hideBlizzardCastBar == nil then profile.hideBlizzardCastBar = false end
+        profile.castBarShowTicks = source.castBarShowArcaneMissilesTicks == true
+    end
+    profile.borderFile = AYIJE_BORDERS[profile.borderFile] or profile.borderFile
+    for _, key in ipairs({ "trinketsHideAura", "desaturateOutOfResources", "castBarArcaneMissiles4Piece" }) do
+        if source[key] == true then prepared.skippedCount = prepared.skippedCount + 1 end
+    end
+    CDM:ConvertAyijeProfile(profile, version)
+    if not selected or selected.resources then CopyResourceBorders(profile) end
+end
+
 local function BuildPreparedImport(payload, existingProfiles)
-    -- Ayije is the source of this fork and shares its profile schema. Accept
-    -- its exact export identity only during an explicit import; retain the
-    -- shared validator for metadata, setting types and all other addon names.
     local sourceAddon = payload.addon
     local importAddon = sourceAddon == "Ayije_CDM" and "Ayije_CDM" or AddonName
     local prepared, buildErr = ProfileIO:BuildImportProfile(
@@ -428,17 +351,24 @@ local function BuildPreparedImport(payload, existingProfiles)
         return nil, MapImportErrorCode(code)
     end
 
-    if sourceAddon == "Ayije_CDM" then
-        local borders = { Ayije_Thin = "CDM_Thin", Ayije_Empty = "CDM_Empty" }
-        local border = prepared.profileData.borderFile
-        if type(border) == "string" and borders[border] then
-            prepared.profileData.borderFile = borders[border]
-        end
+    local version = ImportSchema(payload)
+    if not version then return nil, L["Invalid profile version"] end
+    -- Both Ayije and older CDM exports need these retired switches for
+    -- migrations 48 and 49. They are no longer in CDM's export categories.
+    local source = payload.data or payload
+    if type(source) ~= "table" then return nil, L["Invalid profile data"] end
+    if version < 48 and source.cooldownColorThresholdEnabled == true then
+        prepared.profileData.cooldownColorThresholdEnabled = true
     end
+    if version < 49 and source.resourcesEnabled == false then
+        prepared.profileData.resourcesEnabled = false
+    end
+    if sourceAddon == "Ayije_CDM" then
+        if not pcall(ConvertAyije, payload, prepared, version) then return nil, L["Invalid profile data"] end
+        version = API:GetProfileSchemaVersion()
+    end
+    prepared.schemaVersion = version
     prepared.sourceAddon = sourceAddon
-    local tracking, trackingErr = ValidateBlizzardTracking(payload.blizzardTracking)
-    if trackingErr then return nil, MapImportErrorCode(trackingErr) end
-    prepared.blizzardTracking = tracking or InferGroupTracking(prepared.profileData)
     return prepared
 end
 
@@ -447,16 +377,14 @@ local function PrepareProfileCollection(payload)
         return nil, L["Profile is for a different addon"]
     end
     if payload.profile_collection_version ~= 1 then return nil, L["Invalid profile version"] end
-    local version = payload.schemaVersion
-    if version == nil then version = 0 end
-    if type(version) ~= "number" or version < 0 or version > API:GetProfileSchemaVersion() or version ~= math.floor(version) then
-        return nil, L["Invalid profile version"]
-    end
+    local version = ImportSchema(payload)
+    if not version then return nil, L["Invalid profile version"] end
     if type(payload.profiles) ~= "table" or not next(payload.profiles) then return nil, L["Invalid profile data"] end
     local prepared = {
         isCollection = true, sourceAddon = payload.addon, profileCount = 0, assignmentCount = 0,
         importedCount = 0, skippedCount = 0, nameMap = {},
-        collection = { profiles = {}, profileKeys = {}, specProfiles = {}, schemaVersion = version },
+        collection = { profiles = {}, profileKeys = {}, specProfiles = {},
+            schemaVersion = payload.addon == "Ayije_CDM" and API:GetProfileSchemaVersion() or version },
     }
     local reserved, names = {}, {}
     for name in pairs(CDM_RebornDB and CDM_RebornDB.profiles or {}) do reserved[name] = true end
@@ -469,6 +397,7 @@ local function PrepareProfileCollection(payload)
     for _, name in ipairs(names) do
         local profile, err = BuildPreparedImport({
             profile_export_version = 1, addon = payload.addon, profileName = name, data = payload.profiles[name],
+            schemaVersion = version,
         }, reserved)
         if not profile then return nil, err end
         reserved[profile.profileName] = true
@@ -505,41 +434,30 @@ local function PrepareProfileCollection(payload)
         end
         prepared.collection.specProfiles[character] = dest
     end
+    if payload.addon == "Ayije_CDM" then
+        -- An existing CDM spec assignment would otherwise override Ayije's
+        -- character profile even when the source has spec switching off.
+        for character in pairs(prepared.collection.profileKeys) do
+            local spec = prepared.collection.specProfiles[character]
+            if spec then
+                spec.enabled = spec.enabled == true
+            elseif CDM_RebornDB.specProfiles and CDM_RebornDB.specProfiles[character] then
+                prepared.collection.specProfiles[character] = { enabled = false }
+            end
+        end
+        prepared.collection.defaultProfile = prepared.nameMap.Default
+    end
     if payload.defaultProfile ~= nil then
         if type(payload.defaultProfile) ~= "string" then return nil, L["Invalid profile data"] end
         prepared.collection.defaultProfile = prepared.nameMap[payload.defaultProfile]
         if not prepared.collection.defaultProfile then prepared.skippedCount = prepared.skippedCount + 1 end
     end
-    local tracking, trackingErr = ValidateBlizzardTracking(payload.blizzardTracking)
-    if trackingErr then return nil, MapImportErrorCode(trackingErr) end
-    prepared.blizzardTracking = tracking
-    return prepared
-end
-
--- Strings from other addons are converted into a CDM payload first, then go
--- through the same validation and free-name logic as a CDM import.
-local function PrepareAdapterImport(adapter, encodedString)
-    local converted, convertErr = adapter.Convert(encodedString)
-    if not converted then return nil, convertErr end
-    local prepared, err = BuildPreparedImport({
-        profile_export_version = 1, addon = AddonName,
-        profileName = converted.profileName, data = converted.profileData,
-    })
-    if not prepared then return nil, err end
-    local tracking = ValidateBlizzardTracking(converted.blizzardTracking)
-    if tracking then prepared.blizzardTracking = tracking end
-    prepared.sourceAddon = adapter.id
-    prepared.sourceLabel = adapter.label
-    prepared.report = converted.report
-    prepared.requiresName = true
     return prepared
 end
 
 function API:PrepareProfileImport(encodedString)
     if type(encodedString) ~= "string" or encodedString == "" then return nil, L["No import string provided"] end
     if not ProfileIO then return nil, L["Invalid profile data"] end
-    local adapter = ns.ImportAdapters and ns.ImportAdapters.Find(encodedString)
-    if adapter then return PrepareAdapterImport(adapter, encodedString) end
     local payload, decodeErr = ProfileIO:DecodePayload(encodedString)
     if not payload then return nil, MapImportErrorCode(decodeErr) end
     if payload.profile_collection_version ~= nil or payload.profiles ~= nil then return PrepareProfileCollection(payload) end
@@ -549,7 +467,7 @@ end
 local function ApplyPreparedImport(prepared)
     local ok, importErr
     if prepared.isCollection then ok, importErr = API:ImportProfileCollectionData(prepared.collection)
-    else ok, importErr = API:ImportProfileData(prepared.profileName, prepared.profileData) end
+    else ok, importErr = API:ImportProfileData(prepared.profileName, prepared.profileData, prepared.schemaVersion) end
     if not ok then
         local mapped = MapImportErrorCode(importErr)
         return false, mapped or importErr or L["Failed to import profile"]
@@ -558,17 +476,12 @@ local function ApplyPreparedImport(prepared)
     if API.MarkSpecDataDirty then
         API:MarkSpecDataDirty()
     end
-    if prepared.isCollection and not prepared.blizzardTracking then
-        local active = prepared.collection.profiles[CDM.activeProfileName]
-        if active then prepared.blizzardTracking = InferGroupTracking(active) end
-    end
-
     local msg
     if prepared.isCollection then
         msg = string.format(L["Imported %d profiles and %d character/spec assignments."], prepared.profileCount, prepared.assignmentCount)
     else msg = string.format(L["Imported %d settings as '%s'"], prepared.importedCount, prepared.profileName) end
     if prepared.skippedCount and prepared.skippedCount > 0 then
-        msg = msg .. string.format(" (%d skipped)", prepared.skippedCount)
+        msg = msg .. string.format(L[" (%d skipped)"], prepared.skippedCount)
     end
     return true, msg, prepared
 end
@@ -639,200 +552,8 @@ local function ShowExternalImportNotice()
     externalImportNotice:Show()
 end
 
-local trackingNotice
-local function ShowBlizzardTrackingNotice(prepared, statusFont, importMessage)
-    local missing, unresolved = API:GetMissingBlizzardTracking(prepared)
-    if not missing then
-        local detail = unresolved == "spec_mismatch"
-            and L["Blizzard tracking belongs to another specialization. Import while using that specialization to add its spells."]
-            or L["Blizzard cooldown settings are unavailable."]
-        SetImportStatus(statusFont, true, importMessage .. " " .. detail)
-        return false
-    end
-    if #missing == 0 then
-        if unresolved > 0 then
-            SetImportStatus(statusFont, true, importMessage .. " "
-                .. string.format(L["%d exported spells are unavailable in Blizzard's cooldown settings."], unresolved))
-        end
-        return false
-    end
-
-    if not trackingNotice or trackingNotice.popup:GetParent() ~= ns.ConfigFrame then
-        local popup = UI.CreateModalOverlay()
-        local window = popup.window
-        window:SetSize(450, 270)
-        local title = UI.CreateHeader(window, L["Missing Blizzard tracked spells"])
-        title:ClearAllPoints()
-        title:SetPoint("TOPLEFT", 18, -42)
-        local message = window:CreateFontString(nil, "ARTWORK", "CDM_Font14")
-        message:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -12)
-        message:SetWidth(414)
-        message:SetJustifyH("LEFT")
-        message:SetWordWrap(true)
-        UI.SetTextMuted(message)
-        local list = window:CreateFontString(nil, "ARTWORK", "CDM_Font14")
-        list:SetPoint("TOPLEFT", message, "BOTTOMLEFT", 0, -12)
-        list:SetWidth(414)
-        list:SetJustifyH("LEFT")
-        list:SetWordWrap(true)
-        UI.SetTextMuted(list)
-        local add = UI.CreateTextButton(window)
-        add:SetSize(155, 26)
-        add:SetPoint("BOTTOMLEFT", 18, 18)
-        add:SetText(L["Add and reload"])
-        local keep = UI.CreateTextButton(window)
-        keep:SetSize(155, 26)
-        keep:SetPoint("LEFT", add, "RIGHT", 8, 0)
-        keep:SetText(L["Keep current tracking"])
-        keep:SetScript("OnClick", function() popup:Hide() end)
-        trackingNotice = { popup = popup, message = message, list = list, add = add }
-    end
-
-    local names = {}
-    for index = 1, math.min(6, #missing) do
-        local spellID = missing[index].spellID
-        local name
-        if spellID and C_Spell and C_Spell.GetSpellName then
-            local ok, value = pcall(C_Spell.GetSpellName, spellID)
-            if ok and not (issecretvalue and issecretvalue(value)) and type(value) == "string" then name = value end
-        end
-        names[#names + 1] = name or string.format(L["Cooldown %d"], missing[index].cooldownID)
-    end
-    if #missing > #names then names[#names + 1] = string.format(L["and %d more"], #missing - #names) end
-    local message = string.format(
-        L["This import includes %d entries that are not tracked in Blizzard's cooldown settings. Add them now? Existing tracked entries will stay enabled. Your UI reloads afterwards so Blizzard's cooldown viewer keeps working in combat."],
-        #missing
-    )
-    if prepared.sourceAddon == "Ayije_CDM" then
-        message = message .. " " .. L["Some anchors may need adjustment after importing this profile."]
-    end
-    trackingNotice.message:SetText(message)
-    trackingNotice.list:SetText(table.concat(names, ", "))
-    trackingNotice.add:SetScript("OnClick", function()
-        local ok, detail, added = API:AddMissingBlizzardTracking(prepared)
-        SetImportStatus(statusFont, ok, ok and (importMessage .. " " .. detail) or detail)
-        trackingNotice.popup:Hide()
-        if ok and added and added > 0 then
-            print("|cff00ccff[CDM]|r " .. detail .. " " .. L["Reloading the UI."])
-            ReloadUI()
-        end
-    end)
-    trackingNotice.popup:Show()
-    return true
-end
-
--- Converted imports ask for the new profile's name. A taken name is refused
--- rather than overwritten.
-local namePrompt
-local function ShowImportNamePrompt(prepared, onConfirm)
-    if not namePrompt or namePrompt.popup:GetParent() ~= ns.ConfigFrame then
-        local popup = UI.CreateModalOverlay()
-        local window = popup.window
-        window:SetSize(400, 200)
-        local title = UI.CreateHeader(window, L["Name the New Profile"])
-        title:ClearAllPoints()
-        title:SetPoint("TOPLEFT", 18, -42)
-        local message = window:CreateFontString(nil, "ARTWORK", "CDM_Font14")
-        message:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -10)
-        message:SetWidth(364)
-        message:SetJustifyH("LEFT")
-        message:SetWordWrap(true)
-        UI.SetTextMuted(message)
-        local editBox = UI.CreateEditBox(window)
-        editBox:SetSize(240, 22)
-        editBox:SetPoint("TOPLEFT", message, "BOTTOMLEFT", 0, -12)
-        editBox:SetMaxLetters(64)
-        local errorText = window:CreateFontString(nil, "ARTWORK", "CDM_Font12")
-        errorText:SetPoint("TOPLEFT", editBox, "BOTTOMLEFT", 0, -8)
-        errorText:SetWidth(364)
-        errorText:SetJustifyH("LEFT")
-        errorText:SetWordWrap(true)
-        local confirm = UI.CreateTextButton(window)
-        confirm:SetSize(90, 26)
-        confirm:SetPoint("BOTTOMRIGHT", -116, 18)
-        confirm:SetText(L["Import"])
-        local cancel = UI.CreateTextButton(window)
-        cancel:SetSize(90, 26)
-        cancel:SetPoint("BOTTOMRIGHT", -18, 18)
-        cancel:SetText(L["Cancel"])
-        cancel:SetScript("OnClick", function() popup:Hide() end)
-        popup:HookScript("OnHide", function() editBox:ClearFocus() end)
-        namePrompt = { popup = popup, message = message, editBox = editBox, errorText = errorText, confirm = confirm }
-    end
-
-    local function Submit()
-        local name = strtrim(namePrompt.editBox:GetText() or "")
-        if name == "" then
-            namePrompt.errorText:SetText(L["Enter a profile name."])
-            UI.SetTextError(namePrompt.errorText)
-            return
-        end
-        local profiles = CDM_RebornDB and CDM_RebornDB.profiles
-        if profiles and profiles[name] then
-            namePrompt.errorText:SetText(string.format(L["A profile named '%s' already exists. Choose another name."], name))
-            UI.SetTextError(namePrompt.errorText)
-            return
-        end
-        namePrompt.popup:Hide()
-        prepared.profileName = name
-        onConfirm(prepared)
-    end
-
-    namePrompt.message:SetText(string.format(L["Converted from %s. Existing profiles are not changed."],
-        prepared.sourceLabel or prepared.sourceAddon or ""))
-    namePrompt.editBox:SetText(prepared.profileName or "")
-    namePrompt.errorText:SetText("")
-    namePrompt.editBox:SetScript("OnEnterPressed", Submit)
-    namePrompt.confirm:SetScript("OnClick", Submit)
-    namePrompt.popup:Show()
-    namePrompt.editBox:SetFocus()
-    namePrompt.editBox:HighlightText()
-end
-
--- Lists what a converted import skipped or approximated. onClose runs once,
--- however the popup is dismissed.
-local reportPopup
-local function ShowImportReport(prepared, onClose)
-    if not reportPopup or reportPopup.popup:GetParent() ~= ns.ConfigFrame then
-        local popup = UI.CreateModalOverlay()
-        local window = popup.window
-        window:SetSize(520, 340)
-        local title = UI.CreateHeader(window, L["Import Report"])
-        title:ClearAllPoints()
-        title:SetPoint("TOPLEFT", 18, -42)
-        local message = window:CreateFontString(nil, "ARTWORK", "CDM_Font14")
-        message:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -10)
-        message:SetWidth(484)
-        message:SetJustifyH("LEFT")
-        message:SetWordWrap(true)
-        UI.SetTextMuted(message)
-        local boxFrame, editBox = UI.CreateScrollableEditBox(window, 484, 170, 440)
-        boxFrame:SetPoint("TOPLEFT", message, "BOTTOMLEFT", 0, -10)
-        local close = UI.CreateTextButton(window)
-        close:SetSize(90, 26)
-        close:SetPoint("BOTTOMRIGHT", -18, 18)
-        close:SetText(L["Close"])
-        close:SetScript("OnClick", function() popup:Hide() end)
-        reportPopup = { popup = popup, message = message, editBox = editBox }
-        popup:HookScript("OnHide", function()
-            editBox:ClearFocus()
-            local callback = reportPopup.onClose
-            reportPopup.onClose = nil
-            if callback then callback() end
-        end)
-    end
-    local report = prepared.report
-    reportPopup.message:SetText(string.format(
-        L["Imported from %s as '%s'. Positions are approximate; adjust them in Anchor Mode. These settings were approximated or not imported:"],
-        prepared.sourceLabel or prepared.sourceAddon or "", prepared.profileName or ""))
-    reportPopup.editBox:SetText(report:ToText())
-    reportPopup.editBox:SetCursorPosition(0)
-    reportPopup.onClose = onClose
-    reportPopup.popup:Show()
-end
-
 StaticPopupDialogs["CDM_CONFIRM_IMPORT_ALL_AYIJE_PROFILES"] = {
-    text = L["Import all AyijeCDM profiles? This may add many profiles."],
+    text = L["Import all AyijeCDM profiles? Existing profiles will be kept. Imported character, specialization and default assignments will take effect."],
     button1 = L["Import"],
     button2 = L["Cancel"],
     OnAccept = function(self, data)
@@ -865,17 +586,8 @@ function ns.CreateProfileTransfers(page, dropdown)
 
     local function ShowImportResult(success, message, prepared)
         SetImportStatus(importStatus, success, message)
-        if not success then return end
-        local function ShowNotices()
-            local showingTracking = ShowBlizzardTrackingNotice(prepared, importStatus, message)
-            if not showingTracking and prepared.sourceAddon == "Ayije_CDM" then
-                ShowExternalImportNotice()
-            end
-        end
-        if prepared.report and not prepared.report:IsEmpty() then
-            ShowImportReport(prepared, ShowNotices)
-        else
-            ShowNotices()
+        if success and prepared.sourceAddon == "Ayije_CDM" then
+            ShowExternalImportNotice()
         end
     end
 
@@ -913,15 +625,7 @@ function ns.CreateProfileTransfers(page, dropdown)
                     return
                 end
                 popup:Hide()
-                local function Apply(ready)
-                    local success, message, applied = ApplyPreparedImport(ready)
-                    ShowImportResult(success, message, applied)
-                end
-                if prepared.requiresName then
-                    ShowImportNamePrompt(prepared, Apply)
-                else
-                    Apply(prepared)
-                end
+                ShowImportResult(ApplyPreparedImport(prepared))
             end)
 
             local cancel = UI.CreateTextButton(window)

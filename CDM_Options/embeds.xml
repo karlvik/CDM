@@ -13,9 +13,6 @@
     <Script file="BuffGroups.lua"/>
     <Script file="CooldownGroups.lua"/>
 
-    <Script file="ImportAdapters.lua"/>
-    <!-- SCM import is disabled until the adapter is finished. -->
-    <!-- <Script file="ImportAdapterSCM.lua"/> -->
     <Script file="ImportExport.lua"/>
     <Script file="Profiles.lua"/>
     <Script file="EditModeOverlay.lua"/>
