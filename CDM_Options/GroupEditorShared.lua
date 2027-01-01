@@ -232,6 +232,11 @@ function Shared.CreateRightPanelManager(rightPanel, placeholder, destroyFrame)
     end
 
     return {
+        SpellScroll = function(key)
+            if rightContentFrame and rightContentFrame.spellKey == key then
+                return rightScrollFrame:GetVerticalScroll()
+            end
+        end,
         RegisterDropdown = function(dropdown)
             if dropdown then
                 rightPanelDropdowns[#rightPanelDropdowns + 1] = dropdown
@@ -626,31 +631,21 @@ local function CreateSelectionBackground(frame)
     return bg
 end
 
--- Two rotated bars, matching the chevron drawn by UI.CreateDropdown.
 local function CreateHeaderChevron(frame)
-    local first = frame:CreateTexture(nil, "OVERLAY")
-    local second = frame:CreateTexture(nil, "OVERLAY")
-    first:SetSize(6, 1.5)
-    second:SetSize(6, 1.5)
-    local chevron = { first, second }
+    local arrow = frame:CreateTexture(nil, "OVERLAY")
+    arrow:SetTexture("Interface\\AddOns\\CDM\\Media\\Textures\\RightArrow")
+    arrow:SetSize(12, 12)
+    arrow:SetPoint("CENTER")
+    local chevron = {}
     function chevron.SetExpanded(expanded)
-        first:ClearAllPoints()
-        second:ClearAllPoints()
         if expanded then
-            first:SetPoint("CENTER", frame, "CENTER", -2, 0)
-            second:SetPoint("CENTER", frame, "CENTER", 2, 0)
-            first:SetRotation(-math.pi / 4)
-            second:SetRotation(math.pi / 4)
+            arrow:SetTexCoord(0, 1, 1, 1, 0, 0, 1, 0)
         else
-            first:SetPoint("CENTER", frame, "CENTER", 0, 2)
-            second:SetPoint("CENTER", frame, "CENTER", 0, -2)
-            first:SetRotation(-math.pi / 4)
-            second:SetRotation(math.pi / 4)
+            arrow:SetTexCoord(0, 1, 0, 1)
         end
     end
     function chevron.SetBrightness(value)
-        first:SetColorTexture(value, value, value, 1)
-        second:SetColorTexture(value, value, value, 1)
+        arrow:SetVertexColor(value, value, value, 1)
     end
     return chevron
 end
@@ -967,7 +962,7 @@ function Shared.BuildStackThresholdWidgets(rc, yOff, cfg)
     end
 
     local enabled = ov.stackTextThresholdEnabled == true
-    local checkbox = UI.CreateModernCheckbox(rc, L["Charge color"], enabled, function(checked)
+    local checkbox = UI.CreateModernCheckbox(rc, L["Stack color"], enabled, function(checked)
         write("stackTextThresholdEnabled", checked or nil)
         if cfg.onToggle then cfg.onToggle() end
     end)
@@ -1009,111 +1004,512 @@ function Shared.BuildStackThresholdWidgets(rc, yOff, cfg)
     return yOff
 end
 
-function Shared.BuildTextOverrideWidgets(rc, yOff, cfg)
-    local CreateSlider = Shared.CreateSlider
-    local existingOv = cfg.existingOv
-    local ensureOv = cfg.ensureOv
-    local save = cfg.save
-    local f = cfg.fields
-    local d = cfg.defaults
+function Shared.SpellScrollContent(manager, create, key)
+    local scroll = manager.SpellScroll(key)
+    local sf, rc = create(700)
+    rc.spellKey = key
+    if scroll and scroll > 0 then
+        C_Timer.After(0, function()
+            if sf:IsVisible() then sf:SetVerticalScroll(math.min(scroll, sf:GetVerticalScrollRange())) end
+        end)
+    end
+    return rc
+end
 
-    if cfg.showHeader then
-        yOff = yOff - 10
-        local ovHeader = rc:CreateFontString(nil, "ARTWORK", "CDM_Font18")
-        ovHeader:SetPoint("TOPLEFT", 0, yOff)
-        ovHeader:SetText(L["Text Overrides"])
-        ovHeader:SetTextColor(CDM_C.GOLD.r, CDM_C.GOLD.g, CDM_C.GOLD.b, 1)
-        yOff = yOff - 34
+local collapsed = { text = true, alerts = true }
+
+local function Sections(ov, buff, spec, id, trinket)
+    ov = ov or EMPTY_KEYS
+    local general = ov.customIcon or ov.ignoreRange or (trinket and ov.suppressGCD == false)
+        or (not trinket and ov.suppressGCD) or ov.hideVisuals or ov.placeholder or ov.hidePlaceholder
+        or (buff and API:GetSpellBorderColor(spec, id))
+    local aura = ov.replaceBuffCooldownID or ov.replaceBuffSpellID or ov.showAuraOverlay
+    local glow = ov.glowState or ov.glowColorOverride or ov.glowTypeOverride
+        or (buff and (API:GetSpellGlowEnabled(spec, id) or API:GetSpellStackGlow(spec, id)
+            or API:GetSpellGlowType(spec, id) or API:GetSpellGlowColor(spec, id)))
+    local text = ov.textOverride or ov.customTextEnabled or ov.hideCooldown or ov.hideStacks
+        or ov.stackTextShowSingle or ov.stackTextThresholdEnabled
+    return general, aura, glow, text, ov.soundEnabled or ov.ttsEnabled
+end
+
+function Shared.SpellResetButton(parent, y, callback)
+    local button = CreateFrame("Button", nil, parent)
+    button:SetSize(24, 24)
+    button:SetPoint("TOPRIGHT", -2, y + 2)
+    button:SetNormalTexture("Interface\\AddOns\\CDM\\Media\\Textures\\ResetIcon")
+    local icon = button:GetNormalTexture()
+    icon:SetAlpha(0.8)
+    button:SetScript("OnEnter", function(self)
+        icon:SetAlpha(1)
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:SetText(L["Reset"])
+        GameTooltip:Show()
+    end)
+    local function ClearHover(self)
+        icon:SetAlpha(0.8)
+        if GameTooltip:IsOwned(self) then GameTooltip:Hide() end
+    end
+    button:SetScript("OnLeave", ClearHover)
+    button:SetScript("OnHide", ClearHover)
+    button:SetScript("OnClick", function(self)
+        ClearHover(self)
+        callback()
+    end)
+    return button
+end
+
+function Shared.SpellChoice(rc, y, label, options, value, register, changed)
+    local title = rc:CreateFontString(nil, "ARTWORK", "CDM_Font14")
+    title:SetPoint("TOPLEFT", 0, y - 5)
+    title:SetText(label)
+    local dropdown = register(UI.CreateDropdown(rc))
+    dropdown:SetSize(180, 23)
+    dropdown:SetPoint("TOPLEFT", 122, y)
+    dropdown:SetDefaultText(UI.GetOptionLabel(options, value, options[1].label))
+    UI.SetupValueDropdown(dropdown, options, function() return value end, function(v, name)
+        value = v
+        dropdown:SetDefaultText(name)
+        changed(v)
+    end)
+    return y - 32
+end
+
+function Shared.CreateSpellEditor(rc, y, icon, cfg)
+    local panel = {}
+    local id, spec, buff = cfg.id, cfg.spec, cfg.buff
+    local labels = {}
+    local timer = icon:CreateFontString(nil, "OVERLAY")
+    timer:SetPoint("CENTER")
+    local count = icon:CreateFontString(nil, "OVERLAY")
+    local font = CDM_C.GetBaseFontPath() or _G["CDM_Font14"]:GetFont()
+    local outline = CDM_C.ResolveOutlineFlags(Runtime.db.textFontOutline or "OUTLINE")
+    local function Sample(fs, value, size, color)
+        color = color or CDM_C.WHITE
+        fs:SetFont(font, size, outline)
+        fs:SetTextColor(color.r, color.g, color.b, color.a or 1)
+        fs:SetText(value)
+    end
+    local function Preview(ov, glow)
+        local d = cfg.defaults
+        local text = ov.textOverride and ov or EMPTY_KEYS
+        local prefix = buff and "count" or "charge"
+        local function Value(key, fallback)
+            return text[key] or d[key] or fallback
+        end
+        Sample(timer, ov.hideCooldown and "" or "8", Value("cooldownFontSize", 12), Value("cooldownColor"))
+        local pos = Value(prefix .. "Position", "BOTTOMRIGHT")
+        count:ClearAllPoints()
+        count:SetPoint(pos, icon, pos, Value(prefix .. "OffsetX", 0), Value(prefix .. "OffsetY", 0))
+        local countColor = Value(prefix .. "Color")
+        if buff and ov.stackTextThresholdEnabled and (tonumber(ov.stackTextThreshold) or 2) <= 2 then
+            countColor = ov.stackTextThresholdColor or { r = 1, g = 0, b = 0 }
+        end
+        Sample(count, ov.hideStacks and "" or "2", Value(prefix .. "FontSize", 15), countColor)
+        if ov.customIcon and Runtime.ResolveBuffCustomIconTexture then
+            local texture = Runtime.ResolveBuffCustomIconTexture(ov)
+            if texture then icon.previewTexture:SetTexture(texture) end
+        end
+        if Runtime.Glow and icon:IsVisible() then
+            local color = buff and API:GetSpellGlowColor(spec, id) or (ov.glowColorOverride and ov.glowColor)
+            local kind = buff and API:GetSpellGlowType(spec, id) or (ov.glowTypeOverride and ov.glowType)
+            Runtime.Glow:RequestBuffGlow(icon, not not (glow or (ov.showAuraOverlay and ov.auraGlowEnabled)),
+                color, nil, kind)
+        end
+    end
+    icon:HookScript("OnHide", function()
+        if Runtime.Glow then Runtime.Glow:RequestBuffGlow(icon, false) end
+    end)
+
+    function panel.Update()
+        local ov = cfg.read() or EMPTY_KEYS
+        local general, aura, glow, text, alerts = Sections(ov, buff, spec, id, cfg.trinket)
+        local active = { general = general, aura = aura, glow = glow, text = text, alerts = alerts }
+        for key, header in pairs(labels) do
+            header:SetText((collapsed[key] and "+  " or "-  ") .. header.title
+                .. (active[key] and "  |cffffcf40*|r" or ""))
+        end
+        Preview(ov, glow)
+    end
+    icon:HookScript("OnShow", panel.Update)
+    function panel.Save()
+        cfg.save()
+        panel.Update()
+        cfg.queue()
+    end
+    function panel.Section(key, title, offset)
+        local button = CreateFrame("Button", nil, rc)
+        button:SetPoint("TOPLEFT", 0, offset)
+        button:SetPoint("TOPRIGHT", -2, offset)
+        button:SetHeight(31)
+        local label = button:CreateFontString(nil, "ARTWORK", "CDM_Font18")
+        label:SetPoint("LEFT")
+        label:SetTextColor(1, 0.82, 0)
+        label.title = title
+        labels[key] = label
+        button:SetScript("OnClick", function()
+            collapsed[key] = not collapsed[key]
+            cfg.refresh()
+        end)
+        button:SetScript("OnEnter", function() label:SetTextColor(1, 1, 1) end)
+        button:SetScript("OnLeave", function() label:SetTextColor(1, 0.82, 0) end)
+        return offset - 36, not collapsed[key]
     end
 
-    local useTextOv = existingOv and existingOv.textOverride
-    local textOvCheckbox = UI.CreateModernCheckbox(rc,
-        L["Override Text Settings"],
-        useTextOv or false,
+    local detail = rc:CreateFontString(nil, "ARTWORK", "CDM_Font12")
+    detail:SetPoint("TOPLEFT", 0, y - 4)
+    detail:SetText(cfg.itemLabel or (L["Spell ID:"] .. " " .. (cfg.displayID or id)))
+    UI.SetTextMuted(detail)
+    return panel, y - 28
+end
+
+function Shared.SpellGlowStyle(rc, y, kind, color, register, setType, setColor, refresh)
+    local options = { { label = L["Inherit"] } }
+    for _, opt in ipairs(UI.GlowTypeOptions) do options[#options + 1] = opt end
+    y = Shared.SpellChoice(rc, y, L["Glow Type"], options, kind, register, setType)
+    local label = rc:CreateFontString(nil, "ARTWORK", "CDM_Font14")
+    label:SetPoint("TOPLEFT", 0, y - 3)
+    label:SetText(L["Glow Color"])
+    local reset = Shared.SpellResetButton(rc, y, function() setColor(nil) refresh() end)
+    local function Update(active)
+        reset:SetShown(not not active)
+        label:SetAlpha(active and 1 or 0.6)
+    end
+    local picker = UI.CreateSimpleColorPicker(rc, color or Runtime.db.glowColor or CDM_C.WHITE, function(r, g, b)
+        setColor({ r = r, g = g, b = b })
+        Update(true)
+    end, false, function() setColor(nil) Update(false) end, color ~= nil)
+    picker:SetPoint("TOPLEFT", 122, y)
+    Update(color)
+    return y - 30
+end
+
+function Shared.BuildSpellAlerts(rc, yOff, existingOv, ensureOv, registerDropdown, save, refresh, cooldown)
+    local soundChecked = existingOv and existingOv.soundEnabled or false
+    local soundCheckbox = UI.CreateModernCheckbox(
+        rc,
+        L["Play Sound"],
+        soundChecked,
         function(checked)
             local ov = ensureOv()
             if not ov then return end
-            ov.textOverride = checked or nil
-            save()
-            if cfg.onToggle then cfg.onToggle(checked) end
-        end
-    )
-    textOvCheckbox:SetPoint("TOPLEFT", 0, yOff)
-    yOff = yOff - 36
-
-    if useTextOv then
-        local ov = existingOv or {}
-        local function write(key, value)
-            local o = ensureOv()
-            if o then
-                o[key] = value
-                -- The dropdown reads the merged snapshot, not the saved entry.
-                ov[key] = value
+            ov.soundEnabled = checked or nil
+            if checked then
+                ov.ttsEnabled = nil
+                ov.ttsOnShow = nil
+                ov.ttsOnHide = nil
+                ov.ttsOnShowEnabled = nil
+                ov.ttsOnHideEnabled = nil
+                if not ov.soundOnShowEnabled and not ov.soundOnHideEnabled then
+                    ov.soundOnShowEnabled = true
+                end
+            else
+                ov.soundOnShow = nil
+                ov.soundOnHide = nil
+                ov.soundOnShowEnabled = nil
+                ov.soundOnHideEnabled = nil
             end
             save()
+            refresh()
         end
-        local function writeColor(key, r, g, b, a)
-            local o = ensureOv()
-            if o then o[key] = cfg.colorAlpha and { r = r, g = g, b = b, a = a or 1 } or { r = r, g = g, b = b } end
-            save()
-        end
+    )
+    soundCheckbox:SetPoint("TOPLEFT", 0, yOff)
+    yOff = yOff - 36
 
-        local cdFS = CreateSlider(rc, L["Cooldown Size"], 6, 32,
-            ov[f.cdSize] or d[f.cdSize], function(v) write(f.cdSize, v) end)
-        cdFS:SetPoint("TOPLEFT", 0, yOff)
-        yOff = yOff - 50
+    if soundChecked then
+        local ov = existingOv or {}
 
-        local cdColorLabel = rc:CreateFontString(nil, "OVERLAY", "CDM_Font14")
-        cdColorLabel:SetText(L["Cooldown Color"])
-        cdColorLabel:SetPoint("TOPLEFT", 0, yOff)
-        local cdColorPicker = UI.CreateSimpleColorPicker(rc,
-            ov[f.cdColor] or d[f.cdColor] or { r = 1, g = 1, b = 1 },
-            function(r, g, b, a) writeColor(f.cdColor, r, g, b, a) end,
-            cfg.colorAlpha and true or false)
-        cdColorPicker:SetPoint("LEFT", cdColorLabel, "RIGHT", 6, 0)
-        yOff = yOff - 30
-
-        local chargeFS = CreateSlider(rc, L["Charge Size"], 6, 32,
-            ov[f.chargeSize] or d[f.chargeSize], function(v) write(f.chargeSize, v) end)
-        chargeFS:SetPoint("TOPLEFT", 0, yOff)
-        yOff = yOff - 50
-
-        local chargeColorLabel = rc:CreateFontString(nil, "OVERLAY", "CDM_Font14")
-        chargeColorLabel:SetText(L["Charge Color"])
-        chargeColorLabel:SetPoint("TOPLEFT", 0, yOff)
-        local chargeColorPicker = UI.CreateSimpleColorPicker(rc,
-            ov[f.chargeColor] or d[f.chargeColor] or { r = 1, g = 1, b = 1 },
-            function(r, g, b, a) writeColor(f.chargeColor, r, g, b, a) end,
-            cfg.colorAlpha and true or false)
-        chargeColorPicker:SetPoint("LEFT", chargeColorLabel, "RIGHT", 6, 0)
-        yOff = yOff - 30
-
-        local posLabel = rc:CreateFontString(nil, "OVERLAY", "CDM_Font14")
-        posLabel:SetText(L["Position"])
-        posLabel:SetPoint("TOPLEFT", 0, yOff)
-        yOff = yOff - 22
-        local posDropdown = cfg.createDropdown(rc)
-        posDropdown:SetWidth(180)
-        posDropdown:SetPoint("TOPLEFT", 0, yOff)
-        posDropdown:SetDefaultText(ov[f.chargePos] or d[f.chargePos] or "BOTTOMRIGHT")
-        UI.SetupPositionDropdown(posDropdown,
-            function() return ov[f.chargePos] or d[f.chargePos] or "BOTTOMRIGHT" end,
-            function(val) write(f.chargePos, val) end
+        local soundOnShowEnabled = ov.soundOnShowEnabled or false
+        local soundOnShowCheckbox
+        soundOnShowCheckbox = UI.CreateModernCheckbox(rc, cooldown and L["On Cooldown"] or L["On Show"], soundOnShowEnabled,
+            function(checked)
+                local o = ensureOv()
+                if not o then return end
+                if not checked and not o.soundOnHideEnabled then
+                    soundOnShowCheckbox:SetChecked(true)
+                    return
+                end
+                o.soundOnShowEnabled = checked
+                if not checked then o.soundOnShow = nil end
+                save()
+                refresh()
+            end
         )
-        yOff = yOff - 40
+        soundOnShowCheckbox:SetPoint("TOPLEFT", 20, yOff)
+        yOff = yOff - 30
 
-        local xSlider = CreateSlider(rc, L["X Offset"], -20, 20,
-            ov[f.chargeX] or d[f.chargeX] or 0, function(v) write(f.chargeX, v) end)
-        xSlider:SetPoint("TOPLEFT", 0, yOff)
-        yOff = yOff - 50
+        if soundOnShowEnabled then
+            local showDropdown = registerDropdown(
+                UI.CreateDropdown(rc)
+            )
+            showDropdown:SetWidth(220)
+            showDropdown:SetPoint("TOPLEFT", 26, yOff)
+            showDropdown:SetDefaultText(ov.soundOnShow or L["None"])
+            UI.SetupMediaDropdown(showDropdown, "sound",
+                function() return ov.soundOnShow or "None" end,
+                function(name)
+                    local o = ensureOv()
+                    local val = (name ~= "None") and name or nil
+                    if o then o.soundOnShow = val end
+                    ov.soundOnShow = val
+                    showDropdown:SetDefaultText(name)
+                    save()
+                end
+            )
+            yOff = yOff - 40
+        end
 
-        local ySlider = CreateSlider(rc, L["Y Offset"], -20, 20,
-            ov[f.chargeY] or d[f.chargeY] or 0, function(v) write(f.chargeY, v) end)
-        ySlider:SetPoint("TOPLEFT", 0, yOff)
-        yOff = yOff - 50
+        local soundOnHideEnabled = ov.soundOnHideEnabled or false
+        local soundOnHideCheckbox
+        soundOnHideCheckbox = UI.CreateModernCheckbox(rc, cooldown and L["Ready"] or L["On Hide"], soundOnHideEnabled,
+            function(checked)
+                local o = ensureOv()
+                if not o then return end
+                if not checked and not o.soundOnShowEnabled then
+                    soundOnHideCheckbox:SetChecked(true)
+                    return
+                end
+                o.soundOnHideEnabled = checked
+                if not checked then o.soundOnHide = nil end
+                save()
+                refresh()
+            end
+        )
+        soundOnHideCheckbox:SetPoint("TOPLEFT", 20, yOff)
+        yOff = yOff - 30
+
+        if soundOnHideEnabled then
+            local hideDropdown = registerDropdown(
+                UI.CreateDropdown(rc)
+            )
+            hideDropdown:SetWidth(220)
+            hideDropdown:SetPoint("TOPLEFT", 26, yOff)
+            hideDropdown:SetDefaultText(ov.soundOnHide or L["None"])
+            UI.SetupMediaDropdown(hideDropdown, "sound",
+                function() return ov.soundOnHide or "None" end,
+                function(name)
+                    local o = ensureOv()
+                    local val = (name ~= "None") and name or nil
+                    if o then o.soundOnHide = val end
+                    ov.soundOnHide = val
+                    hideDropdown:SetDefaultText(name)
+                    save()
+                end
+            )
+            yOff = yOff - 40
+        end
+    end
+
+    local ttsChecked = existingOv and existingOv.ttsEnabled or false
+    local ttsCheckbox = UI.CreateModernCheckbox(
+        rc,
+        L["Text to Speech"],
+        ttsChecked,
+        function(checked)
+            local ov = ensureOv()
+            if not ov then return end
+            ov.ttsEnabled = checked or nil
+            if checked then
+                ov.soundEnabled = nil
+                ov.soundOnShow = nil
+                ov.soundOnHide = nil
+                ov.soundOnShowEnabled = nil
+                ov.soundOnHideEnabled = nil
+                if not ov.ttsOnShowEnabled and not ov.ttsOnHideEnabled then
+                    ov.ttsOnShowEnabled = true
+                end
+            else
+                ov.ttsOnShow = nil
+                ov.ttsOnHide = nil
+                ov.ttsOnShowEnabled = nil
+                ov.ttsOnHideEnabled = nil
+            end
+            save()
+            refresh()
+        end
+    )
+    ttsCheckbox:SetPoint("TOPLEFT", 0, yOff)
+    yOff = yOff - 36
+
+    if ttsChecked then
+        local ov = existingOv or {}
+
+        local voiceBtn = UI.CreateTextButton(rc)
+        voiceBtn:SetSize(120, 22)
+        voiceBtn:SetText(L["Voice Settings"])
+        voiceBtn:SetPoint("LEFT", ttsCheckbox, "LEFT", 200, 0)
+        voiceBtn:SetScript("OnClick", function()
+            if ChatConfigFrame then
+                ChatConfigFrame:Show()
+                if ChatConfigFrameChatTabManager and VOICE_WINDOW_ID then
+                    ChatConfigFrameChatTabManager:UpdateSelection(VOICE_WINDOW_ID)
+                end
+            end
+        end)
+
+        local ttsOnShowEnabled = ov.ttsOnShowEnabled or false
+        local ttsOnShowCheckbox
+        ttsOnShowCheckbox = UI.CreateModernCheckbox(rc, cooldown and L["On Cooldown"] or L["On Show"], ttsOnShowEnabled,
+            function(checked)
+                local o = ensureOv()
+                if not o then return end
+                if not checked and not o.ttsOnHideEnabled then
+                    ttsOnShowCheckbox:SetChecked(true)
+                    return
+                end
+                o.ttsOnShowEnabled = checked or nil
+                if not checked then o.ttsOnShow = nil end
+                save()
+                refresh()
+            end
+        )
+        ttsOnShowCheckbox:SetPoint("TOPLEFT", 20, yOff)
+        yOff = yOff - 30
+
+        if ttsOnShowEnabled then
+            local ttsShowBox = UI.CreateEditBox(rc)
+            ttsShowBox:SetSize(140, 22)
+            ttsShowBox:SetPoint("TOPLEFT", 26, yOff)
+            ttsShowBox:SetMaxLetters(200)
+            ttsShowBox:SetText(ov.ttsOnShow or "")
+            ttsShowBox:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
+            ttsShowBox:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+            ttsShowBox:SetScript("OnEditFocusLost", function(self)
+                local o = ensureOv()
+                local val = self:GetText()
+                val = (val ~= "") and val or nil
+                if o then o.ttsOnShow = val end
+                ov.ttsOnShow = val
+                save()
+            end)
+            local ttsShowHint = rc:CreateFontString(nil, "OVERLAY", "CDM_Font12")
+            ttsShowHint:SetText(L["(empty = spell name)"])
+            UI.SetTextMuted(ttsShowHint)
+            ttsShowHint:SetPoint("LEFT", ttsShowBox, "RIGHT", 6, 0)
+            yOff = yOff - 28
+        end
+
+        local ttsOnHideEnabled = ov.ttsOnHideEnabled or false
+        local ttsOnHideCheckbox
+        ttsOnHideCheckbox = UI.CreateModernCheckbox(rc, cooldown and L["Ready"] or L["On Hide"], ttsOnHideEnabled,
+            function(checked)
+                local o = ensureOv()
+                if not o then return end
+                if not checked and not o.ttsOnShowEnabled then
+                    ttsOnHideCheckbox:SetChecked(true)
+                    return
+                end
+                o.ttsOnHideEnabled = checked or nil
+                if not checked then o.ttsOnHide = nil end
+                save()
+                refresh()
+            end
+        )
+        ttsOnHideCheckbox:SetPoint("TOPLEFT", 20, yOff)
+        yOff = yOff - 30
+
+        if ttsOnHideEnabled then
+            local ttsHideBox = UI.CreateEditBox(rc)
+            ttsHideBox:SetSize(140, 22)
+            ttsHideBox:SetPoint("TOPLEFT", 26, yOff)
+            ttsHideBox:SetMaxLetters(200)
+            ttsHideBox:SetText(ov.ttsOnHide or "")
+            ttsHideBox:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
+            ttsHideBox:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+            ttsHideBox:SetScript("OnEditFocusLost", function(self)
+                local o = ensureOv()
+                local val = self:GetText()
+                val = (val ~= "") and val or nil
+                if o then o.ttsOnHide = val end
+                ov.ttsOnHide = val
+                save()
+            end)
+            local ttsHideHint = rc:CreateFontString(nil, "OVERLAY", "CDM_Font12")
+            ttsHideHint:SetText(L["(empty = spell name)"])
+            UI.SetTextMuted(ttsHideHint)
+            ttsHideHint:SetPoint("LEFT", ttsHideBox, "RIGHT", 6, 0)
+            yOff = yOff - 28
+        end
     end
 
     return yOff
+end
+
+function Shared.BuildTextOverrideWidgets(rc, y, cfg)
+    local f, defaults = cfg.fields, cfg.defaults
+    local ov = cfg.existingOv or EMPTY_KEYS
+    local values = {}
+    local resets = {}
+    local function write(key, value)
+        local entry = cfg.ensureOv()
+        if not entry then return end
+        -- Disabled legacy overrides can still have saved values. Don't reactivate
+        -- those fields when the user changes just one setting.
+        if not entry.textOverride then
+            for _, field in pairs(f) do entry[field] = nil end
+        end
+        entry[key], values[key] = value, value
+        entry.textOverride = nil
+        for _, field in pairs(f) do
+            if entry[field] ~= nil then entry.textOverride = true break end
+        end
+        resets[key](value ~= nil)
+        cfg.save()
+    end
+    local function field(key, label, offset)
+        local reset = Shared.SpellResetButton(rc, offset, function()
+            write(key, nil)
+            cfg.onToggle()
+        end)
+        resets[key] = function(active)
+            reset:SetShown(active)
+            label:SetAlpha(active and 1 or 0.6)
+        end
+        resets[key](values[key] ~= nil)
+    end
+    for _, key in pairs(f) do
+        if ov.textOverride then values[key] = ov[key] end
+    end
+    local function slider(key, title, low, high, fallback)
+        local control = UI.CreateModernSlider(rc, title, low, high, values[key] or defaults[key] or fallback,
+            function(v) write(key, v) end, 112, 145)
+        control:SetPoint("TOPLEFT", 0, y)
+        field(key, control.Label, y - 10)
+        y = y - 44
+    end
+    local function color(key, title)
+        local label = rc:CreateFontString(nil, "ARTWORK", "CDM_Font14")
+        label:SetPoint("TOPLEFT", 0, y - 3)
+        label:SetText(title)
+        local picker = UI.CreateSimpleColorPicker(rc, values[key] or defaults[key] or CDM_C.WHITE,
+            function(r, g, b, a)
+                write(key, { r = r, g = g, b = b, a = cfg.colorAlpha and (a or 1) or nil })
+            end, cfg.colorAlpha, function() write(key, nil) end, values[key] ~= nil)
+        picker:SetPoint("TOPLEFT", 122, y)
+        field(key, label, y)
+        y = y - 30
+    end
+    local stacks = f.chargeSize == "countFontSize"
+    y = y - 10
+    slider(f.cdSize, L["Cooldown Size"], 6, 32, 12)
+    color(f.cdColor, L["Cooldown Color"])
+    y = y - 10
+    slider(f.chargeSize, stacks and L["Stack Size"] or L["Charge Size"], 6, 32, 15)
+    color(f.chargeColor, stacks and L["Stack Color"] or L["Charge Color"])
+    local label = rc:CreateFontString(nil, "ARTWORK", "CDM_Font14")
+    label:SetText(L["Position"])
+    label:SetPoint("TOPLEFT", 0, y - 4)
+    local dropdown = cfg.createDropdown(rc)
+    dropdown:SetWidth(140)
+    dropdown:SetPoint("TOPLEFT", 122, y)
+    local function Position() return values[f.chargePos] or defaults[f.chargePos] or "BOTTOMRIGHT" end
+    dropdown:SetDefaultText(Position())
+    UI.SetupPositionDropdown(dropdown, Position, function(v) write(f.chargePos, v) end)
+    field(f.chargePos, label, y)
+    y = y - 32
+    y = y - 10
+    slider(f.chargeX, L["X Offset"], -20, 20, 0)
+    slider(f.chargeY, L["Y Offset"], -20, 20, 0)
+    return y
 end
 
 function Shared.CreateQueueLeftPanelRefresh(containerFrame, getRefreshAllFn)
@@ -1505,12 +1901,15 @@ end
 -- Icon and name row at the top of a spell's settings panel. Returns the y
 -- offset where the panel's controls start and the bordered icon frame.
 local SPELL_HEADER_ICON = 36
+-- Leave room for glow effects outside the icon at the scroll frame edges.
+local SPELL_HEADER_INSET = 12
 function Shared.CreateSpellPanelHeader(parent, texture, name, yOff)
-    yOff = yOff or 0
+    yOff = (yOff or 0) - SPELL_HEADER_INSET
     local iconContainer = CreateFrame("Frame", nil, parent)
     iconContainer:SetSize(SPELL_HEADER_ICON, SPELL_HEADER_ICON)
-    iconContainer:SetPoint("TOPLEFT", 0, yOff)
+    iconContainer:SetPoint("TOPLEFT", SPELL_HEADER_INSET, yOff)
     local iconTex = iconContainer:CreateTexture(nil, "ARTWORK")
+    iconContainer.previewTexture = iconTex
     iconTex:SetAllPoints()
     if texture then iconTex:SetTexture(texture) end
     CDM_C.ApplyIconTexCoord(iconTex, CDM_C.GetEffectiveZoomAmount())

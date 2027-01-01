@@ -477,6 +477,35 @@ local function AddToSpellMap(spellMap, spellID, mapEntry)
     spellMap[spellID] = mapEntry
 end
 
+local cooldownAlerts = {}
+local GetSpellCooldown = C_Spell.GetSpellCooldown
+local IsSecret = issecretvalue or function() return false end
+
+local function ReadCooldownState(id)
+    local info = GetSpellCooldown(id)
+    if IsSecret(info) or not info or IsSecret(info.isActive) or IsSecret(info.isOnGCD) then return end
+    if info.isActive == nil then return end
+    return info.isActive and not info.isOnGCD or false
+end
+
+local function TrackAlerts(id, ov)
+    if not ov or not (ov.soundEnabled or ov.ttsEnabled) or not IsSafeNumber(id) or id <= 0 then return end
+    local effective = CDM.GetEffectiveSpellID(id)
+    cooldownAlerts[effective] = { settings = ov, active = ReadCooldownState(effective) }
+end
+
+CDM:RegisterEvent("SPELL_UPDATE_COOLDOWN", function()
+    for id, alert in pairs(cooldownAlerts) do
+        local active = ReadCooldownState(id)
+        local previous = alert.active
+        alert.active = active
+        -- Unknown states and initial observations never produce an alert.
+        if active ~= nil and previous ~= nil and active ~= previous then
+            CDM:PlayCooldownNotification(alert.settings, id, not active)
+        end
+    end
+end)
+
 local scratchSeen = {}
 local scratchSpellToEntry = {}
 
@@ -485,6 +514,7 @@ function CDM:RebuildAuraOverlayEnabledMap()
     local stateGlowSet = CDM._stateGlowCooldownIDs
     table_wipe(map)
     table_wipe(stateGlowSet)
+    table_wipe(cooldownAlerts)
 
     local specID = CDM.GetCurrentSpecID and CDM:GetCurrentSpecID()
     if not specID then
@@ -508,6 +538,7 @@ function CDM:RebuildAuraOverlayEnabledMap()
                     if not seen[spellID] then
                         seen[spellID] = true
                         local ov = GetSpellOverride(group, spellID)
+                        TrackAlerts(spellID, ov)
                         if ov and ov.showAuraOverlay == false then
                             if ov.glowState then
                                 AddToSpellMap(spellToEntry, spellID, BuildMapEntry(ov, false, false))
@@ -528,6 +559,7 @@ function CDM:RebuildAuraOverlayEnabledMap()
         for sid, entry in pairs(specOv) do
             if type(entry) == "table" and not seen[sid] then
                 seen[sid] = true
+                TrackAlerts(sid, entry)
                 if entry.showAuraOverlay == false then
                     if entry.glowState then
                         AddToSpellMap(spellToEntry, sid, BuildMapEntry(entry, false, false))

@@ -35,15 +35,17 @@ local function BuildBreakpoints(ov)
     local colored = ov.stackTextThresholdEnabled
         and string.format("|cFF%02X%02X%02X%%d|r", Byte(color.r), Byte(color.g), Byte(color.b))
         or "%d"
+    -- Without threshold colors, supplement Blizzard's count only where it is blank.
+    local singleOnly = showSingle and not ov.stackTextThresholdEnabled
     local edges = { 0, 1, 2 }
     if threshold ~= math.huge and threshold > 2 then edges[#edges + 1] = threshold end
     local points = {}
     for _, edge in ipairs(edges) do
         local format = edge >= threshold and colored or "%d"
-        if edge == 0 or (edge == 1 and not showSingle) then format = "" end
+        if edge == 0 or (edge == 1 and not showSingle) or (singleOnly and edge >= 2) then format = "" end
         points[#points + 1] = { threshold = edge, format = format }
     end
-    return points, threshold .. ":" .. colored .. ":" .. tostring(showSingle == true)
+    return points, threshold .. ":" .. colored .. ":" .. tostring(showSingle == true), singleOnly
 end
 
 local function Native(record, alpha)
@@ -139,7 +141,8 @@ if CDM.is122 then
         local styleKey
         if custom then
             local style, fontKey = GetStyle(ov, fd)
-            local points, ruleKey = BuildBreakpoints(ov)
+            local points, ruleKey, singleOnly = BuildBreakpoints(ov)
+            data.singleOnly = singleOnly
             if style then
                 data.auraStackTextStyle, data.countBreakpoints = style, points
                 styleKey = fontKey .. "/" .. ruleKey
@@ -151,7 +154,7 @@ if CDM.is122 then
             data.bindingRevision = (data.bindingRevision or 0) + 1
             data.countBound = false
         end
-        native:SetAlpha((hidden or data.countBound) and 0 or 1)
+        native:SetAlpha((hidden or (data.countBound and not data.singleOnly)) and 0 or 1)
         CDM.QueueAuraRender(fd.countHost)
     end
     hooksecurefunc(CDM, "ApplyStyle", function(_, frame) if frame then Update(frame) end end)
@@ -319,7 +322,7 @@ Sync = function(record)
     record.cooldownID = id
     record.style, record.styleKey = GetStyle(ov, frameData)
     if not record.style then Deactivate(record); Retry(record); return end
-    local points, signature = BuildBreakpoints(ov)
+    local points, signature, singleOnly = BuildBreakpoints(ov)
     if not record.formatter then
         if InCombatLockdown() then Deactivate(record); Retry(record); return end
         if not (C_StringUtil and C_StringUtil.CreateNumericRuleFormatter) then Retry(record); return end
@@ -374,7 +377,7 @@ Sync = function(record)
         end
     end
     record.host:SetAlpha(1)
-    Native(record, 0)
+    Native(record, singleOnly and 1 or 0)
     record.active = true
 end
 

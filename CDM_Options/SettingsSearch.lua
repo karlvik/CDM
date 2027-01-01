@@ -59,7 +59,7 @@ local function Catalog(add, spec)
         "Glow Color", "Custom Color", "Glow Opacity", "Glow Scale", "Glow Layer", "Lines", "Thickness",
         "Background Enabled", "Background Color", "Spark Count", "Glow Intensity")
 
-    local totem = Section("totembar")
+    local totem = Section("resources", "totembar", "Totem Bar")
     totem(nil, "Enable Totem Bar for this class")
     totem("Layout", "Orientation", "Growth Direction", "Icon Width", "Icon Height", "Spacing", "Font Size", "Border Color")
     totem("Position", "X Offset", "Y Offset")
@@ -264,6 +264,10 @@ end
 -- Resolve labels only on selection. A repeated label (e.g. Font Size)
 -- belongs to the nearest preceding section in the same column.
 local function FindTarget(root, entry)
+    if entry.page == "layout" and not entry.tab and root.viewerDropdown
+        and (entry.label == L["Add Group"] or entry.label == L["Add Buff Group"]) then
+        return root.viewerDropdown.Text
+    end
     if entry.page == "resources" and not entry.tab and root.controls then
         if entry.label == L["Resource"] then return root.controls.resourceDropdown end
     end
@@ -349,7 +353,7 @@ function Search.Open(entry)
     local root = page
     if entry.page == "layout" and entry.tab then
         if entry.tab == "buffs" then ns.SelectBuffViewer() else ns.SelectCooldownBar(entry.tab) end
-    elseif page.OpenSearchSection and (entry.tab or entry.header) then
+    elseif page.OpenSearchSection and (entry.tab or entry.header or entry.page == "resources") then
         root = page.OpenSearchSection(entry.tab, entry.kind, entry.header) or page
     end
     -- Wait for the new scroll child's bounds before positioning the marker.

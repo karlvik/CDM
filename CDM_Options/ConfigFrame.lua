@@ -19,10 +19,9 @@ local lastFooterFont = nil
 local combatCloseRegistered = false
 local hidingForAnchorMode = false
 local SCROLL_FRAME_NAMES = {
-    resources = "CDM_ResourcesScrollFrame",
+    resources = "CDM_TotemBarScrollFrame",
     bars = "CDM_BarsScrollFrame",
     castbar = "CDM_CastBarScrollFrame",
-    totembar = "CDM_TotemBarScrollFrame",
 }
 
 local function GetAddonVersionText()
@@ -178,7 +177,7 @@ end
 
 ns.ConfigCreatePage = CreateCategoryPage
 
-local navTabs = { "layout", "bars", "glow", "castbar", "totembar", "resources", "border", "profiles" }
+local navTabs = { "layout", "bars", "glow", "castbar", "resources", "border", "profiles" }
 
 local SIDEBAR_WIDTH = 180
 local SIDEBAR_PADDING = 16
@@ -235,7 +234,7 @@ local function CreateConfigFrame()
     local titleContainer = CreateFrame("Frame", nil, ConfigFrame)
     titleContainer:SetPoint("TOPLEFT", ConfigFrame, "TOPLEFT", 0, 0)
     titleContainer:SetPoint("TOPRIGHT", ConfigFrame, "TOPRIGHT", 0, 0)
-    titleContainer:SetHeight(39)
+    titleContainer:SetHeight(36)
     titleContainer:SetFrameLevel(ConfigFrame:GetFrameLevel() + 10)
 
     local headerFill = ConfigFrame:CreateTexture(nil, "BACKGROUND")
@@ -339,7 +338,7 @@ local function CreateConfigFrame()
     ConfigFrame:SetScript("OnDragStop", ConfigFrame.StopMovingOrSizing)
 
     local panelBounds = CreateFrame("Frame", nil, ConfigFrame)
-    panelBounds:SetPoint("TOPLEFT", titleContainer, "BOTTOMLEFT", 4, 0)
+    panelBounds:SetPoint("TOPLEFT", titleContainer, "BOTTOMLEFT", 4, -3)
     panelBounds:SetPoint("BOTTOMRIGHT", ConfigFrame, "BOTTOMRIGHT", -4, 4)
 
     local Sidebar = CreateFrame("Frame", nil, ConfigFrame)

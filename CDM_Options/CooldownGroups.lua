@@ -127,7 +127,6 @@ local ROW_HEIGHT = Shared.SPELL_ROW_H
 local GROUP_HEADER_H = Shared.GROUP_HEADER_H
 local GROUP_GAP = Shared.GROUP_GAP
 local GRID_ICON_SIZE = 40
-local GRID_CONTROL_SIZE = 24
 local GRID_ICON_GAP = 2
 local GRID_FRAME_INSET = 6
 local GRID_SECTION_GAP = 0
@@ -161,7 +160,7 @@ local function CreateCooldownGroupsPanel(subPage, editor)
     local ShowSpellSettings
     local ShowBarSettings
     local BuildIconGrid
-    local cooldownBarView = "essential"
+    editor.cooldownBarView = "essential"
     local renameLastClickTime = 0
     local renameLastClickGroup = nil
     local renameActiveGroupIndex = nil
@@ -384,12 +383,8 @@ local function CreateCooldownGroupsPanel(subPage, editor)
         RefreshLeftPanelIfNeeded()
     end)
 
-    local iconViewFrame = CreateFrame("Frame", nil, iconBarFrame)
-    iconViewFrame:SetPoint("TOPLEFT")
-    iconViewFrame:SetSize(GRID_CONTROL_SIZE + GRID_FRAME_INSET * 2, minGridHeight)
-
     local iconGridFrame = CreateFrame("Frame", nil, iconBarFrame)
-    iconGridFrame:SetPoint("TOPLEFT", iconViewFrame, "TOPRIGHT", GRID_SECTION_GAP, 0)
+    iconGridFrame:SetPoint("TOPLEFT")
     iconGridFrame:SetSize(1, minGridHeight)
 
     local iconActionFrame = CreateFrame("Frame", nil, iconBarFrame)
@@ -440,7 +435,6 @@ local function CreateCooldownGroupsPanel(subPage, editor)
     local gridIconsActive = 0
 
     local addRowIcon = UI.CreateViewerAddButton(iconActionFrame)
-    local viewerSelector = UI.CreateViewerSelector(iconViewFrame, function() return cooldownBarView end)
 
     local function AcquireGridIcon()
         gridIconsActive = gridIconsActive + 1
@@ -519,14 +513,14 @@ local function CreateCooldownGroupsPanel(subPage, editor)
 
     ShowBarSettings = function(reuseContent)
         local _, rc = CreateRightScrollContent(700, reuseContent)
-        local view = cooldownBarView
+        local view = editor.cooldownBarView
         ns.RenderCooldownBarSettings({
             rc = rc,
             view = view,
             registerDropdown = RegisterRightPanelDropdown,
             rerender = function() ShowBarSettings(true) end,
             isActive = function()
-                return IsBarSelected() and cooldownBarView == view and subPage:IsShown()
+                return IsBarSelected() and editor.cooldownBarView == view and subPage:IsShown()
             end,
         })
         UpdateBarSelection()
@@ -624,9 +618,12 @@ local function CreateCooldownGroupsPanel(subPage, editor)
         end
 
         if IsCooldownBuffTracked(currentSpecID, spellID) and ns.BuildBuffOverrideSection then
-            local _, rc = CreateRightScrollContent(700)
+            local rc = Shared.SpellScrollContent(editor.panel, CreateRightScrollContent, "promoted" .. spellID)
             local yOff = 0
-            local existingOverride = CDM.GetUngroupedBuffOverride and CDM:GetUngroupedBuffOverride(spellID)
+            local function BuffMap()
+                return CDM.db.ungroupedBuffOverrides and CDM.db.ungroupedBuffOverrides[currentSpecID]
+            end
+            local existingOverride = Shared.GetMergedOverrideEntry(BuffMap(), spellID)
 
             local function EnsurePromotedBuffOverride()
                 if not CDM.db.ungroupedBuffOverrides then CDM.db.ungroupedBuffOverrides = {} end
@@ -641,7 +638,6 @@ local function CreateCooldownGroupsPanel(subPage, editor)
             local function SavePromotedBuffSettings()
                 API:Refresh("BUFF_DATA")
                 SaveAndRefresh()
-                RefreshLeftPanelIfNeeded()
             end
 
             local iconContainer
@@ -657,55 +653,6 @@ local function CreateCooldownGroupsPanel(subPage, editor)
                     displayedBorder.r, displayedBorder.g, displayedBorder.b, displayedBorder.a or 1
                 )
             end
-
-            local borderLabel = rc:CreateFontString(nil, "OVERLAY", "CDM_Font14")
-            borderLabel:SetText(L["Border:"])
-            borderLabel:SetPoint("TOPLEFT", 0, yOff)
-            local borderPicker = UI.CreateSimpleColorPicker(rc, displayedBorder, function(r, g, b)
-                API:SaveSpell(currentSpecID, spellID, { r = r, g = g, b = b, a = 1 })
-                API:Refresh("BUFF_DATA")
-                if iconContainer.border then iconContainer.border:SetBackdropBorderColor(r, g, b, 1) end
-                RefreshLeftPanelIfNeeded()
-            end)
-            borderPicker:SetPoint("LEFT", borderLabel, "RIGHT", 6, 0)
-            yOff = yOff - 30
-
-            local resetHint = rc:CreateFontString(nil, "OVERLAY", "CDM_GameFontHighlightSmall")
-            resetHint:SetPoint("TOPLEFT", 0, yOff)
-            resetHint:SetText(L["Right-click icon to reset border color"])
-            UI.SetTextFaint(resetHint)
-            yOff = yOff - 24
-
-            iconContainer:EnableMouse(true)
-            iconContainer:SetScript("OnMouseUp", function(_, button)
-                if button ~= "RightButton" then return end
-                API:ClearSpellBorderColor(currentSpecID, spellID)
-                API:Refresh("BUFF_DATA")
-                ShowSpellSettings(spellID, groupIndex)
-                RefreshLeftPanelIfNeeded()
-            end)
-
-            local glowEnabled = API:GetSpellGlowEnabled(currentSpecID, spellID)
-            local glowCheckbox = UI.CreateModernCheckbox(rc, L["Enable Glow"], glowEnabled, function(checked)
-                API:SetSpellGlowEnabled(currentSpecID, spellID, checked or nil)
-                ShowSpellSettings(spellID, groupIndex)
-            end)
-            glowCheckbox:SetPoint("TOPLEFT", 0, yOff)
-            yOff = yOff - 36
-
-            if glowEnabled then
-                yOff = UI.CreateSpellGlowTypeOverride(rc, yOff, currentSpecID, spellID, RegisterRightPanelDropdown)
-            end
-
-            local glowColorLabel = rc:CreateFontString(nil, "OVERLAY", "CDM_Font14")
-            glowColorLabel:SetText(L["Glow Color:"])
-            glowColorLabel:SetPoint("TOPLEFT", 0, yOff)
-            local glowColor = API:GetSpellGlowColor(currentSpecID, spellID) or CDM_C.WHITE
-            local glowPicker = UI.CreateSimpleColorPicker(rc, glowColor, function(r, g, b)
-                API:SetSpellGlowColor(currentSpecID, spellID, { r = r, g = g, b = b })
-            end)
-            glowPicker:SetPoint("LEFT", glowColorLabel, "RIGHT", 6, 0)
-            yOff = yOff - 30
 
             yOff = ns.BuildBuffOverrideSection(
                 rc,
@@ -726,6 +673,7 @@ local function CreateCooldownGroupsPanel(subPage, editor)
                 { isStatic = true, promoted = true },
                 false,
                 {
+                    icon = iconContainer, spec = currentSpecID, map = BuffMap, queue = editor.QueueOverrideRefresh,
                     save = SavePromotedBuffSettings,
                     refresh = function() ShowSpellSettings(spellID, groupIndex) end,
                     registerDropdown = RegisterRightPanelDropdown,
@@ -735,7 +683,7 @@ local function CreateCooldownGroupsPanel(subPage, editor)
             return
         end
 
-        local _, rc = CreateRightScrollContent(400)
+        local rc = Shared.SpellScrollContent(editor.panel, CreateRightScrollContent, "cd" .. spellID)
         local yOff = 0
 
         local _, _, trinketName, trinketIcon = GetTrinketInfoForID(spellID)
@@ -746,25 +694,55 @@ local function CreateCooldownGroupsPanel(subPage, editor)
         local tex = trinketIcon or nativeIcon or GetPromotedBuffTexture(spellID) or C_Spell.GetSpellTexture(displayID)
         local iconContainer
         yOff, iconContainer = Shared.CreateSpellPanelHeader(rc, tex, name, yOff)
-        local promotedBorderColor = IsCooldownBuffTracked(currentSpecID, spellID)
-            and CDM.GetSpellBorderColor and CDM:GetSpellBorderColor(currentSpecID, spellID)
-        if promotedBorderColor and iconContainer.border then
-            iconContainer.border:SetBackdropBorderColor(
-                promotedBorderColor.r, promotedBorderColor.g, promotedBorderColor.b, promotedBorderColor.a or 1
-            )
+        local groups = GetSpecGroups()
+        local group = groupIndex and groups and groups[groupIndex]
+        if groupIndex and not group then return end
+        local function Map()
+            if group then return group.spellOverrides end
+            return CDM.db.ungroupedCooldownOverrides and CDM.db.ungroupedCooldownOverrides[currentSpecID]
         end
-
-        do
-            local existingOv
-            if groupIndex then
-                local groups = GetSpecGroups()
-                local group = groups and groups[groupIndex]
-                existingOv = Shared.GetMergedOverrideEntry(group and group.spellOverrides, spellID)
-            else
-                existingOv = GetUngroupedOverride(spellID)
+        local function Read() return Shared.GetMergedOverrideEntry(Map(), spellID) end
+        local function EnsureCooldownOverride()
+            if group then return EnsureSpellOverride(groupIndex, spellID) end
+            return EnsureUngroupedOverrideEntry(spellID)
+        end
+        local function Refresh() ShowSpellSettings(spellID, groupIndex) end
+        local defaults = group or CDM.db
+        if not group and editor.cooldownBarView == "utility" then
+            local db = CDM.db
+            defaults = {
+                cooldownFontSize = db.utilityCooldownFontSize, cooldownColor = db.utilityCooldownColor,
+                chargeFontSize = db.utilityChargeFontSize, chargeColor = db.utilityChargeColor,
+                chargePosition = db.utilityChargePosition,
+                chargeOffsetX = db.utilityChargeOffsetX, chargeOffsetY = db.utilityChargeOffsetY,
+            }
+        elseif not group and currentSpecID == playerSpecID then
+            local viewer = _G[CDM_C.VIEWERS.ESSENTIAL]
+            if viewer and viewer.itemFramePool then
+                for frame in API.EnumerateViewerFrames(viewer) do
+                    local info = frame.cooldownInfo
+                    if info and CDM_C.ResolveViewerEntryIdentity(info) == spellID
+                        and CDM.GetFrameData(frame).cdmRow == 2 then
+                        defaults = setmetatable({
+                            cooldownFontSize = CDM.db.essRow2CooldownFontSize,
+                            chargeFontSize = CDM.db.essRow2ChargeFontSize,
+                        }, { __index = CDM.db })
+                        break
+                    end
+                end
             end
-
-            local currentIcon = existingOv and existingOv.customIcon
+        end
+        local panel, open
+        panel, yOff = Shared.CreateSpellEditor(rc, yOff, iconContainer, {
+            id = spellID, displayID = displayID, spec = currentSpecID, trinket = customTrinketSlot,
+            itemLabel = trinketName and L["Trinket"] or nativeName,
+            defaults = defaults, read = Read, save = SaveAndRefresh,
+            refresh = Refresh, queue = editor.QueueOverrideRefresh,
+        })
+        local auraOv = Read() or {}
+        yOff, open = panel.Section("general", L["General"], yOff)
+        if open then
+            local currentIcon = auraOv and auraOv.customIcon
             local hasIcon = type(currentIcon) == "table" and tonumber(currentIcon.id)
             local iconBtn = UI.CreateTextButton(rc)
             iconBtn:SetSize(110, 22)
@@ -772,12 +750,11 @@ local function CreateCooldownGroupsPanel(subPage, editor)
             iconBtn:SetText(L["Custom Icon"])
             iconBtn:SetScript("OnClick", function()
                 UI.ShowCustomIconPopup(currentIcon, function(result)
-                    local ov = groupIndex and EnsureSpellOverride(groupIndex, spellID)
-                        or EnsureUngroupedOverrideEntry(spellID)
+                    local ov = EnsureCooldownOverride()
                     if not ov then return end
                     ov.customIcon = result
                     if result then API.cooldownCustomIconsInUse = true end
-                    SaveAndRefresh()
+                    panel.Save()
                     ShowSpellSettings(spellID, groupIndex)
                 end)
             end)
@@ -792,7 +769,7 @@ local function CreateCooldownGroupsPanel(subPage, editor)
 
             if hasIcon then
                 local customTexture = CDM.ResolveBuffCustomIconTexture
-                    and CDM.ResolveBuffCustomIconTexture(existingOv)
+                    and CDM.ResolveBuffCustomIconTexture(auraOv)
                 iconPreview:SetTexture(customTexture)
                 local kindLabel = currentIcon.kind == "item" and L["Item"]
                     or currentIcon.kind == "texture" and L["Icon ID"]
@@ -805,23 +782,7 @@ local function CreateCooldownGroupsPanel(subPage, editor)
                 UI.SetTextFaint(iconLabel)
             end
 
-            yOff = yOff - 36
-        end
-
-        do
-            local auraOv
-            if groupIndex then
-                local grps = GetSpecGroups()
-                auraOv = Shared.GetMergedOverrideEntry(grps and grps[groupIndex] and grps[groupIndex].spellOverrides, spellID)
-            else
-                auraOv = GetUngroupedOverride(spellID)
-            end
-
-            local function EnsureCooldownOverride()
-                if groupIndex then return EnsureSpellOverride(groupIndex, spellID) end
-                return EnsureUngroupedOverrideEntry(spellID)
-            end
-
+            yOff = yOff - 30
             local suppressChecked = customTrinketSlot
                 and (not auraOv or auraOv.suppressGCD ~= false)
                 or (auraOv and auraOv.suppressGCD == true)
@@ -831,10 +792,10 @@ local function CreateCooldownGroupsPanel(subPage, editor)
                     if not ov then return end
                     if customTrinketSlot then ov.suppressGCD = checked
                     else ov.suppressGCD = checked or nil end
-                    SaveAndRefresh()
+                    panel.Save()
                 end)
             suppressGCD:SetPoint("TOPLEFT", 0, yOff)
-            yOff = yOff - 36
+            yOff = yOff - 30
 
             -- Trinket slots are CDM frames without Blizzard's range tint.
             if not customTrinketSlot then
@@ -843,22 +804,24 @@ local function CreateCooldownGroupsPanel(subPage, editor)
                         local ov = EnsureCooldownOverride()
                         if not ov then return end
                         ov.ignoreRange = checked or nil
-                        SaveAndRefresh()
+                        panel.Save()
                     end)
                 ignoreRange:SetPoint("TOPLEFT", 0, yOff)
-                yOff = yOff - 36
+                yOff = yOff - 30
             end
 
+        end
+        yOff, open = panel.Section("aura", L["Aura"], yOff)
+        if open then
             if currentSpecID == playerSpecID then
                 local replacementLabel = rc:CreateFontString(nil, "OVERLAY", "CDM_Font14")
                 replacementLabel:SetText(L["Replace with Buff"])
-                replacementLabel:SetPoint("TOPLEFT", 0, yOff)
-                yOff = yOff - 22
+                replacementLabel:SetPoint("TOPLEFT", 0, yOff - 5)
 
                 local replacementDropdown = RegisterRightPanelDropdown(
                     UI.CreateDropdown(rc))
-                replacementDropdown:SetWidth(220)
-                replacementDropdown:SetPoint("TOPLEFT", 0, yOff)
+                replacementDropdown:SetWidth(180)
+                replacementDropdown:SetPoint("TOPLEFT", 122, yOff)
                 local function GetReplacementLabel(buffSpellID, label)
                     local icon = buffSpellID and C_Spell.GetSpellTexture(buffSpellID)
                     if icon then return string.format("|T%s:16:16|t %s", tostring(icon), label) end
@@ -871,7 +834,7 @@ local function CreateCooldownGroupsPanel(subPage, editor)
                     end
                     return options
                 end
-                local selectedID = auraOv and auraOv.replaceBuffCooldownID or 0
+                local selectedID = auraOv.replaceBuffCooldownID or 0
                 local selectedSpell = auraOv and auraOv.replaceBuffSpellID
                 local selectedLabel = selectedSpell and GetReplacementLabel(selectedSpell,
                     C_Spell.GetSpellName(selectedSpell) or tostring(selectedSpell)) or L["None"]
@@ -890,75 +853,33 @@ local function CreateCooldownGroupsPanel(subPage, editor)
                                 API:SetBuffReplacement(ov, option, currentSpecID)
                                 selectedID = value
                                 replacementDropdown:SetDefaultText(option.label)
-                                SaveAndRefresh()
+                                panel.Save()
                                 return
                             end
                         end
                     end)
-                yOff = yOff - 40
+                yOff = yOff - 32
             end
 
-            local showAura = auraOv and auraOv.showAuraOverlay == true or false
+            local mode = auraOv.showAuraOverlay and (auraOv.auraDefaultStyle and "default"
+                or auraOv.auraGlowEnabled and "glow" or "overlay") or "off"
+            yOff = Shared.SpellChoice(rc, yOff, L["Aura Overlay"], {
+                { value = "off", label = L["Disabled"] },
+                { value = "overlay", label = L["Overlay"] },
+                { value = "glow", label = L["Glow"] },
+                { value = "default", label = L["Default"] },
+            }, mode, RegisterRightPanelDropdown, function(value)
+                local ov = EnsureCooldownOverride()
+                if not ov then return end
+                ov.showAuraOverlay = value ~= "off" or nil
+                ov.auraDefaultStyle = value == "default" or nil
+                ov.auraGlowEnabled = value == "glow" or nil
+                panel.Save()
+            end)
+        end
 
-            local auraCheckbox = UI.CreateModernCheckbox(
-                rc,
-                L["Show Aura Overlay"],
-                showAura,
-                function(checked)
-                    local ov
-                    if groupIndex then
-                        ov = EnsureSpellOverride(groupIndex, spellID)
-                    else
-                        ov = EnsureUngroupedOverrideEntry(spellID)
-                    end
-                    if not ov then return end
-                    -- nil is off; stale false values from the old DoT auto-default read as off too.
-                    ov.showAuraOverlay = checked and true or nil
-                    SaveAndRefresh()
-                    ShowSpellSettings(spellID, groupIndex)
-                end
-            )
-            auraCheckbox:SetPoint("TOPLEFT", 0, yOff)
-            yOff = yOff - 36
-
-            if showAura then
-                -- Glow and Default are exclusive; the rebuild unticks the other one.
-                local auraDefaultStyle = auraOv and auraOv.auraDefaultStyle or false
-                local auraGlowEnabled = not auraDefaultStyle and auraOv and auraOv.auraGlowEnabled or false
-                local auraGlowCheckbox = UI.CreateModernCheckbox(
-                    rc,
-                    L["Glow"],
-                    auraGlowEnabled,
-                    function(checked)
-                        local ov = EnsureCooldownOverride()
-                        if not ov then return end
-                        ov.auraGlowEnabled = checked or nil
-                        if checked then ov.auraDefaultStyle = nil end
-                        SaveAndRefresh()
-                        ShowSpellSettings(spellID, groupIndex)
-                    end
-                )
-                auraGlowCheckbox:SetPoint("TOPLEFT", 20, yOff)
-                yOff = yOff - 30
-
-                local auraDefaultCheckbox = UI.CreateModernCheckbox(
-                    rc,
-                    L["Default"],
-                    auraDefaultStyle,
-                    function(checked)
-                        local ov = EnsureCooldownOverride()
-                        if not ov then return end
-                        ov.auraDefaultStyle = checked or nil
-                        if checked then ov.auraGlowEnabled = nil end
-                        SaveAndRefresh()
-                        ShowSpellSettings(spellID, groupIndex)
-                    end
-                )
-                auraDefaultCheckbox:SetPoint("TOPLEFT", 20, yOff)
-                yOff = yOff - 30
-            end
-
-            local glowState = auraOv and auraOv.glowState or nil
+        yOff, open = panel.Section("glow", L["Glow"], yOff)
+        if open then
             local glowStateOptions = {
                 { value = nil, label = L["None"] },
                 { value = "always", label = L["Always"] },
@@ -968,168 +889,50 @@ local function CreateCooldownGroupsPanel(subPage, editor)
                 { value = "inactive", label = L["Inactive"] },
             }
 
-            yOff = yOff - 10
-            local glowHeader = rc:CreateFontString(nil, "ARTWORK", "CDM_Font18")
-            glowHeader:SetPoint("TOPLEFT", 0, yOff)
-            glowHeader:SetText(L["Glow Overrides"])
-            glowHeader:SetTextColor(CDM_C.GOLD.r, CDM_C.GOLD.g, CDM_C.GOLD.b, 1)
-            yOff = yOff - 34
-
-            local glowStateLabel = rc:CreateFontString(nil, "OVERLAY", "CDM_Font14")
-            glowStateLabel:SetText(L["Glow State"])
-            glowStateLabel:SetPoint("TOPLEFT", 0, yOff)
-            yOff = yOff - 22
-
-            local glowStateDropdown = RegisterRightPanelDropdown(UI.CreateDropdown(rc))
-            glowStateDropdown:SetWidth(220)
-            glowStateDropdown:SetPoint("TOPLEFT", 0, yOff)
-            glowStateDropdown:SetDefaultText(UI.GetOptionLabel(glowStateOptions, glowState, L["None"]))
-            UI.SetupValueDropdown(glowStateDropdown, glowStateOptions,
-                function() return glowState end,
-                function(value)
+            yOff = Shared.SpellChoice(rc, yOff, L["Glow State"], glowStateOptions, auraOv.glowState,
+                RegisterRightPanelDropdown, function(value)
                     local ov = EnsureCooldownOverride()
                     if not ov then return end
                     ov.glowState = value
-                    SaveAndRefresh()
-                    ShowSpellSettings(spellID, groupIndex)
+                    panel.Save()
                 end)
-            yOff = yOff - 40
-
-            local glowColorOverride = auraOv and auraOv.glowColorOverride or false
-
-            local glowOverrideCheckbox = UI.CreateModernCheckbox(
-                rc,
-                L["Override Glow Color"],
-                glowColorOverride,
-                function(checked)
-                    local ov
-                    if groupIndex then
-                        ov = EnsureSpellOverride(groupIndex, spellID)
-                    else
-                        ov = EnsureUngroupedOverrideEntry(spellID)
-                    end
+            yOff = Shared.SpellGlowStyle(rc, yOff, auraOv.glowTypeOverride and auraOv.glowType or nil,
+                auraOv.glowColorOverride and auraOv.glowColor or nil, RegisterRightPanelDropdown,
+                function(kind)
+                    local ov = EnsureCooldownOverride()
                     if not ov then return end
-                    ov.glowColorOverride = checked or nil
-                    if checked and not ov.glowColor then
-                        local color = CDM.db.glowColor or { r = 1, g = 1, b = 1 }
-                        ov.glowColor = { r = color.r, g = color.g, b = color.b }
-                    end
-                    SaveAndRefresh()
-                    ShowSpellSettings(spellID, groupIndex)
-                end
-            )
-            glowOverrideCheckbox:SetPoint("TOPLEFT", 0, yOff)
-            yOff = yOff - 36
-
-            if glowColorOverride then
-                local glowColorLabel = rc:CreateFontString(nil, "OVERLAY", "CDM_Font14")
-                glowColorLabel:SetText(L["Glow Color:"])
-                glowColorLabel:SetPoint("TOPLEFT", 20, yOff)
-                local color = auraOv.glowColor or CDM.db.glowColor or { r = 1, g = 1, b = 1 }
-                local glowColorPicker = UI.CreateSimpleColorPicker(rc, color, function(r, g, b)
-                    local ov
-                    if groupIndex then
-                        ov = EnsureSpellOverride(groupIndex, spellID)
-                    else
-                        ov = EnsureUngroupedOverrideEntry(spellID)
-                    end
+                    ov.glowTypeOverride, ov.glowType = kind and true or nil, kind
+                    panel.Save()
+                end,
+                function(color)
+                    local ov = EnsureCooldownOverride()
                     if not ov then return end
-                    ov.glowColor = { r = r, g = g, b = b }
-                    SaveAndRefresh()
-                end)
-                glowColorPicker:SetPoint("LEFT", glowColorLabel, "RIGHT", 6, 0)
-                yOff = yOff - 30
-            end
-
-            local glowTypeOverride = auraOv and auraOv.glowTypeOverride or false
-            local glowTypeCheckbox = UI.CreateModernCheckbox(
-                rc,
-                L["Override Glow Type"],
-                glowTypeOverride,
-                function(checked)
-                    local ov
-                    if groupIndex then
-                        ov = EnsureSpellOverride(groupIndex, spellID)
-                    else
-                        ov = EnsureUngroupedOverrideEntry(spellID)
-                    end
-                    if not ov then return end
-                    ov.glowTypeOverride = checked or nil
-                    if checked and not ov.glowType then
-                        ov.glowType = CDM.db.glowType or CDM.defaults.glowType or "proc"
-                    end
-                    SaveAndRefresh()
-                    ShowSpellSettings(spellID, groupIndex)
-                end
-            )
-            glowTypeCheckbox:SetPoint("TOPLEFT", 0, yOff)
-            yOff = yOff - 36
-
-            if glowTypeOverride then
-                local glowTypeLabel = rc:CreateFontString(nil, "OVERLAY", "CDM_Font14")
-                glowTypeLabel:SetText(L["Glow Type"])
-                glowTypeLabel:SetPoint("TOPLEFT", 20, yOff)
-
-                local glowTypeDropdown = RegisterRightPanelDropdown(UI.CreateDropdown(rc))
-                glowTypeDropdown:SetWidth(170)
-                glowTypeDropdown:SetPoint("LEFT", glowTypeLabel, "RIGHT", 8, 0)
-
-                local selectedType = auraOv.glowType or CDM.db.glowType or CDM.defaults.glowType or "proc"
-                local function CurrentGlowType() return selectedType end
-                glowTypeDropdown:SetDefaultText(UI.GetOptionLabel(UI.GlowTypeOptions, CurrentGlowType()))
-                UI.SetupValueDropdown(glowTypeDropdown, UI.GlowTypeOptions, CurrentGlowType,
-                    function(value, optionLabel)
-                        local ov
-                        if groupIndex then
-                            ov = EnsureSpellOverride(groupIndex, spellID)
-                        else
-                            ov = EnsureUngroupedOverrideEntry(spellID)
-                        end
-                        if not ov then return end
-                        ov.glowType = value
-                        selectedType = value
-                        glowTypeDropdown:SetDefaultText(optionLabel)
-                        SaveAndRefresh()
-                    end)
-                yOff = yOff - 36
-            end
+                    ov.glowColorOverride, ov.glowColor = color and true or nil, color
+                    panel.Save()
+                end, Refresh)
         end
 
-        local CD_TEXT_OV_FIELDS = {
-            cdSize = "cooldownFontSize", cdColor = "cooldownColor",
-            chargeSize = "chargeFontSize", chargeColor = "chargeColor",
-            chargePos = "chargePosition", chargeX = "chargeOffsetX", chargeY = "chargeOffsetY",
-        }
-
-        if groupIndex then
-            local groups = GetSpecGroups()
-            local gd = groups and groups[groupIndex]
-            if gd then
-                yOff = Shared.BuildTextOverrideWidgets(rc, yOff, {
-                    showHeader = true,
-                    existingOv = Shared.GetMergedOverrideEntry(gd.spellOverrides, spellID),
-                    ensureOv = function() return EnsureSpellOverride(groupIndex, spellID) end,
-                    defaults = gd,
-                    fields = CD_TEXT_OV_FIELDS,
-                    colorAlpha = true,
-                    save = SaveAndRefresh,
-                    onToggle = function() ShowSpellSettings(spellID, groupIndex) end,
-                    createDropdown = function(p) return RegisterRightPanelDropdown(UI.CreateDropdown(p)) end,
-                })
-            end
-        else
+        yOff, open = panel.Section("text", L["Text & Numbers"], yOff)
+        if open then
             yOff = Shared.BuildTextOverrideWidgets(rc, yOff, {
-                showHeader = true,
-                existingOv = GetUngroupedOverride(spellID),
-                ensureOv = function() return EnsureUngroupedOverrideEntry(spellID) end,
-                defaults = CDM.db or {},
-                fields = CD_TEXT_OV_FIELDS,
-                colorAlpha = true,
-                save = SaveAndRefresh,
-                onToggle = function() ShowSpellSettings(spellID, nil) end,
+                existingOv = auraOv, ensureOv = EnsureCooldownOverride, defaults = defaults,
+                fields = {
+                    cdSize = "cooldownFontSize", cdColor = "cooldownColor",
+                    chargeSize = "chargeFontSize", chargeColor = "chargeColor",
+                    chargePos = "chargePosition", chargeX = "chargeOffsetX", chargeY = "chargeOffsetY",
+                },
+                colorAlpha = true, save = panel.Save, onToggle = Refresh,
                 createDropdown = function(p) return RegisterRightPanelDropdown(UI.CreateDropdown(p)) end,
             })
         end
+        if not trinketName and not nativeName then
+            yOff, open = panel.Section("alerts", L["Alerts"], yOff)
+            if open then
+                yOff = Shared.BuildSpellAlerts(rc, yOff, auraOv, EnsureCooldownOverride,
+                    RegisterRightPanelDropdown, panel.Save, Refresh, true)
+            end
+        end
+        panel.Update()
 
         if customTrinketSlot then
             local removeBtn = UI.CreateTextButton(rc)
@@ -1308,7 +1111,7 @@ local function CreateCooldownGroupsPanel(subPage, editor)
     end
 
     local function GetUngroupedSpellsFromViewers(viewFilter)
-        viewFilter = viewFilter or cooldownBarView
+        viewFilter = viewFilter or editor.cooldownBarView
         local groupedSet = {}
         local specGroups = GetSpecGroups()
         if type(specGroups) == "table" then
@@ -1804,7 +1607,7 @@ local function CreateCooldownGroupsPanel(subPage, editor)
                 end
             end
         end
-        if cooldownBarView == "essential" then
+        if editor.cooldownBarView == "essential" then
             AppendOrder(newOrder)
             AppendOrder(GetUngroupedSpellsFromViewers("utility"))
         else
@@ -1984,19 +1787,16 @@ local function CreateCooldownGroupsPanel(subPage, editor)
         local iconGap = GRID_ICON_GAP
 
         UpdateGridVisibility()
-        local showAddIcon = currentSpecID == playerSpecID and cooldownBarView == "essential"
-        local showSelector = currentSpecID == playerSpecID
+        local showAddIcon = currentSpecID == playerSpecID and editor.cooldownBarView == "essential"
         addRowIcon:SetShown(showAddIcon)
-        viewerSelector:SetShown(showSelector)
         if currentSpecID ~= playerSpecID then return end
 
         local spells = GetUngroupedSpellsFromViewers()
         local totalSpells = #spells
-        local viewWidth = GRID_ICON_SIZE + iconGap
         local actionWidth = showAddIcon and (GRID_ICON_SIZE + iconGap) or 0
         -- Measure the page so fitting the strip cannot shrink its next layout budget.
         local availableWidth = subPage:GetWidth() - LEFT_INSET * 2
-            - viewWidth - actionWidth - GRID_SECTION_GAP * 2 - GRID_FRAME_INSET * 2
+            - actionWidth - GRID_SECTION_GAP - GRID_FRAME_INSET * 2
         if availableWidth <= 0 then availableWidth = 456 end
         -- Pick the row count that gives the largest icons while the whole grid
         -- still fits one full-size row's height; fewer rows win ties.
@@ -2014,7 +1814,6 @@ local function CreateCooldownGroupsPanel(subPage, editor)
         -- Even sizes keep the centered arrow and plus marks on whole pixels.
         iconSize = math.max(2, iconSize - iconSize % 2)
         actionWidth = showAddIcon and (iconSize + iconGap) or 0
-        viewWidth = iconSize + iconGap
         local rows = math.max(1, math.ceil(totalSpells / columns))
         local contentHeight = rows * iconSize + (rows - 1) * iconGap
         local gridHeight = contentHeight + GRID_FRAME_INSET * 2
@@ -2028,16 +1827,12 @@ local function CreateCooldownGroupsPanel(subPage, editor)
         local gridWidth = contentWidth + GRID_FRAME_INSET * 2
         iconGridContent:SetSize(contentWidth, contentHeight)
         iconGridFrame:SetWidth(gridWidth)
-        iconBarFrame:SetSize(viewWidth + gridWidth + actionWidth + GRID_SECTION_GAP * 2, gridHeight)
-        iconViewFrame:SetSize(viewWidth, gridHeight)
+        iconBarFrame:SetSize(gridWidth + actionWidth + GRID_SECTION_GAP, gridHeight)
         iconActionFrame:SetHeight(gridHeight)
         iconGridFrame:SetHeight(gridHeight)
         addRowIcon:ClearAllPoints()
         addRowIcon:SetSize(iconSize, iconSize)
         addRowIcon:SetPoint("TOPLEFT", iconActionFrame, "TOPLEFT", iconGap - GRID_FRAME_INSET, -GRID_FRAME_INSET)
-        viewerSelector:ClearAllPoints()
-        viewerSelector:SetSize(iconSize, iconSize)
-        viewerSelector:SetPoint("TOPLEFT", iconViewFrame, "TOPLEFT", GRID_FRAME_INSET, -GRID_FRAME_INSET)
 
         local function GetSlotPosition(slotIndex)
             local row = math.floor((slotIndex - 1) / columns)
@@ -2130,8 +1925,6 @@ local function CreateCooldownGroupsPanel(subPage, editor)
         end
 
         UpdateGridOverrideBorders()
-
-        viewerSelector:Show()
 
         if showAddIcon then
             addRowIcon:Show()
@@ -2389,40 +2182,37 @@ local function CreateCooldownGroupsPanel(subPage, editor)
         editor.ResizeList()
     end
 
-    do
-        local addGroupBtn = editor.addGroup
-        addGroupBtn:SetScript("OnClick", function()
-            local specGroups = EnsureGroups()
-            if not specGroups then return end
-            local newIndex = #specGroups + 1
-            local defs = CDM.defaults or {}
-            local defaultSize = defs.sizeEssRow1 or { w = 46, h = 40 }
-            specGroups[newIndex] = {
-                name = "CD" .. newIndex,
-                spells = {},
-                grow = "RIGHT",
-                spacing = 1,
-                iconWidth = defaultSize.w,
-                iconHeight = defaultSize.h,
-                cooldownFontSize = defs.cooldownFontSize or 15,
-                cooldownColor = { r = 1, g = 1, b = 1 },
-                chargeFontSize = defs.chargeFontSize or 15,
-                chargeColor = { r = 1, g = 1, b = 1, a = 1 },
-                chargePosition = "BOTTOMRIGHT",
-                chargeOffsetX = 0,
-                chargeOffsetY = 0,
-                anchorTarget = "screen",
-                anchorPoint = "CENTER",
-                anchorRelativeTo = "CENTER",
-                offsetX = 0,
-                offsetY = 0,
-            }
-            expandedGroups[newIndex] = true
-            selectedGroupIndex = newIndex
-            selectedSpellID = nil
-            SaveAndRefresh(); RefreshLeftPanelIfNeeded()
-            ShowGroupSettings(newIndex)
-        end)
+    function editor.AddGroup()
+        local specGroups = EnsureGroups()
+        if not specGroups then return end
+        local newIndex = #specGroups + 1
+        local defs = CDM.defaults or {}
+        local defaultSize = defs.sizeEssRow1 or { w = 46, h = 40 }
+        specGroups[newIndex] = {
+            name = "CD" .. newIndex,
+            spells = {},
+            grow = "RIGHT",
+            spacing = 1,
+            iconWidth = defaultSize.w,
+            iconHeight = defaultSize.h,
+            cooldownFontSize = defs.cooldownFontSize or 15,
+            cooldownColor = { r = 1, g = 1, b = 1 },
+            chargeFontSize = defs.chargeFontSize or 15,
+            chargeColor = { r = 1, g = 1, b = 1, a = 1 },
+            chargePosition = "BOTTOMRIGHT",
+            chargeOffsetX = 0,
+            chargeOffsetY = 0,
+            anchorTarget = "screen",
+            anchorPoint = "CENTER",
+            anchorRelativeTo = "CENTER",
+            offsetX = 0,
+            offsetY = 0,
+        }
+        expandedGroups[newIndex] = true
+        selectedGroupIndex = newIndex
+        selectedSpellID = nil
+        SaveAndRefresh(); RefreshLeftPanelIfNeeded()
+        ShowGroupSettings(newIndex)
     end
 
     RefreshAll = function()
@@ -2430,6 +2220,7 @@ local function CreateCooldownGroupsPanel(subPage, editor)
         BuildIconGrid()
         BuildGroupsPanel()
     end
+    editor.QueueCooldownList = QueueLeftPanelRefresh
 
     local lastGridWidth = 0
     subPage:HookScript("OnSizeChanged", function(self, width)
@@ -2493,8 +2284,8 @@ local function CreateCooldownGroupsPanel(subPage, editor)
     end
 
     function ns.SelectCooldownBar(view, keepGroup)
+        if view == "essential" or view == "utility" then editor.cooldownBarView = view end
         editor.SetViewer(false)
-        if view == "essential" or view == "utility" then cooldownBarView = view end
         if keepGroup and editor.HasGroupSelection() then
             RefreshLeftPanelIfNeeded()
             return

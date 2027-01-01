@@ -1171,26 +1171,16 @@ function CDM:ApplyStyle(frame, vName, forceUpdate)
                     effectiveChargeColor = effectiveChargeColor or viewerChargeColor
                 else
                     local ov = spellID and CDM:GetUngroupedCooldownOverride(spellID)
-                    if ov and ov.textOverride then
-                        local db = CDM.db
-                        effectiveCdFontSize = ov.cooldownFontSize or (db and db.cooldownFontSize or 15)
-                        effectiveCdColor = ov.cooldownColor or (db and db.cooldownColor) or styleCache.cooldownColor
-                        effectiveChargeFS = ov.chargeFontSize or (db and db.chargeFontSize or 15)
-                        effectiveChargeColor = ov.chargeColor or viewerChargeColor
-                        effectiveChargePos = ov.chargePosition or viewerChargePos
-                        effectiveChargeOX = ov.chargeOffsetX or viewerChargeOX
-                        effectiveChargeOY = ov.chargeOffsetY or viewerChargeOY
-                    else
-                        local cdFontKey = (desc.cdFontKey2 and isRow2) and desc.cdFontKey2 or desc.cdFontKey
-                        effectiveCdFontSize = styleCache[cdFontKey]
-                        effectiveCdColor = styleCache[desc.cdColorKey]
-                        local chargeFontKey = (desc.chargeKey2 and isRow2) and desc.chargeKey2 or desc.chargeKey
-                        effectiveChargeFS = chargeFontKey and styleCache[chargeFontKey] or styleCache.chargeFontSize
-                        effectiveChargeColor = viewerChargeColor
-                        effectiveChargePos = viewerChargePos
-                        effectiveChargeOX = viewerChargeOX
-                        effectiveChargeOY = viewerChargeOY
-                    end
+                    local cdFontKey = (isRow2 and desc.cdFontKey2) or desc.cdFontKey
+                    local chargeFontKey = (isRow2 and desc.chargeKey2) or desc.chargeKey
+                    local text = ov and ov.textOverride and ov
+                    effectiveCdFontSize = (text and text.cooldownFontSize) or styleCache[cdFontKey]
+                    effectiveCdColor = (text and text.cooldownColor) or styleCache[desc.cdColorKey]
+                    effectiveChargeFS = (text and text.chargeFontSize) or styleCache[chargeFontKey] or styleCache.chargeFontSize
+                    effectiveChargeColor = (text and text.chargeColor) or viewerChargeColor
+                    effectiveChargePos = (text and text.chargePosition) or viewerChargePos
+                    effectiveChargeOX = (text and text.chargeOffsetX) or viewerChargeOX
+                    effectiveChargeOY = (text and text.chargeOffsetY) or viewerChargeOY
                 end
             else
                 local cdFontKey = desc and ((desc.cdFontKey2 and frameData.cdmRow == 2) and desc.cdFontKey2 or desc.cdFontKey) or "cooldownFontSize"

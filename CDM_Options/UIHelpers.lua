@@ -288,45 +288,6 @@ local function CreateDropdownBase(parent)
     return dropdown
 end
 
-function UI.CreateViewerSelector(parent, getView)
-    local dropdown = CreateDropdownBase(parent)
-    dropdown:SetMenuAnchor(AnchorUtil.CreateAnchor("TOPRIGHT", dropdown, "TOPLEFT", -4, 0))
-    dropdown.Text:Hide()
-    local background, borders = CreateControlSurface(dropdown)
-    background:SetColorTexture(0.12, 0.1, 0.035, 0.8)
-    SetControlBorder(borders, 1, 0.82, 0, 0.45)
-    local highlight = dropdown:CreateTexture(nil, "HIGHLIGHT")
-    highlight:SetAllPoints()
-    highlight:SetColorTexture(1, 0.82, 0, 0.12)
-    local arrow = dropdown:CreateTexture(nil, "ARTWORK")
-    arrow:SetPoint("CENTER")
-    dropdown:HookScript("OnSizeChanged", function(_, width)
-        local size = math.max(2, math.floor(width * 0.5 / 2) * 2)
-        arrow:SetSize(size, size)
-    end)
-    arrow:SetTexture("Interface\\AddOns\\CDM\\Media\\Textures\\RightArrow")
-    arrow:SetVertexColor(1, 0.82, 0, 1)
-    local function Closed() arrow:SetTexCoord(0, 1, 0, 1) end
-    dropdown:RegisterCallback(DropdownButtonMixin.Event.OnMenuOpen, function()
-        arrow:SetTexCoord(1, 0, 0, 1)
-    end)
-    dropdown:RegisterCallback(DropdownButtonMixin.Event.OnMenuClose, Closed)
-    Closed()
-    UI.SetupValueDropdown(dropdown, {
-        { value = "essential", label = L["Essential"] },
-        { value = "utility", label = L["Utility"] },
-        { value = "buffs", label = L["Buffs"] },
-    }, getView, function(view)
-        if view == getView() then return end
-        if view == "buffs" then
-            ns.SelectBuffViewer(true)
-        else
-            ns.SelectCooldownBar(view, true)
-        end
-    end)
-    return dropdown
-end
-
 function UI.CreateDropdown(parent, fontObject)
     local dropdown = CreateDropdownBase(parent)
     dropdown.Text:SetFontObject(fontObject or "CDM_Font12")
@@ -700,7 +661,7 @@ local function CreateSectionHeader(parent, text, anchorFrame, yOffset, fontObjec
     return header
 end
 
-function UI.CreateSimpleColorPicker(parent, initialColor, onChange, hasOpacity)
+function UI.CreateSimpleColorPicker(parent, initialColor, onChange, hasOpacity, clearOverride, overridden)
     local button = CreateFrame("Button", nil, parent, "BackdropTemplate")
     button:SetSize(20, 20)
     button:SetBackdrop({
@@ -727,12 +688,14 @@ function UI.CreateSimpleColorPicker(parent, initialColor, onChange, hasOpacity)
     end
 
     button:SetScript("OnClick", function()
+        local inherited = clearOverride and not overridden
         local prevR, prevG, prevB, prevA = color.r, color.g, color.b, color.a
         local info = {
             swatchFunc = function()
                 local r, g, b = ColorPickerFrame:GetColorRGB()
                 local a = hasOpacity and ColorPickerFrame:GetColorAlpha() or 1
                 button:UpdateColor(r, g, b, a)
+                overridden = true
                 if onChange then onChange(r, g, b, a) end
             end,
             opacityFunc = function()
@@ -740,11 +703,17 @@ function UI.CreateSimpleColorPicker(parent, initialColor, onChange, hasOpacity)
                 local r, g, b = ColorPickerFrame:GetColorRGB()
                 local a = ColorPickerFrame:GetColorAlpha()
                 button:UpdateColor(r, g, b, a)
+                overridden = true
                 if onChange then onChange(r, g, b, a) end
             end,
             cancelFunc = function()
                 button:UpdateColor(prevR, prevG, prevB, prevA)
-                if onChange then onChange(prevR, prevG, prevB, prevA) end
+                if inherited then
+                    overridden = false
+                    clearOverride()
+                elseif onChange then
+                    onChange(prevR, prevG, prevB, prevA)
+                end
             end,
             r = color.r, g = color.g, b = color.b,
             hasOpacity = hasOpacity and true or false,

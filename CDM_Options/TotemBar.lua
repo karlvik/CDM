@@ -4,8 +4,15 @@ local UI = ns.ConfigUI
 local _, class = UnitClass("player")
 
 local function CreatePreview(page, content)
-    local anchor = CreateFrame("Frame", nil, content)
+    local panel = CreateFrame("Frame", nil, content)
+    panel:SetPoint("TOP", content, "TOPLEFT", 505, -72)
+    local background = panel:CreateTexture(nil, "BACKGROUND")
+    background:SetAllPoints()
+    background:SetColorTexture(0.14, 0.14, 0.16, 0.65)
+
+    local anchor = CreateFrame("Frame", nil, panel)
     anchor:SetSize(1, 1)
+    anchor:SetPoint("CENTER")
     local buttons = {}
     local function Restart(cooldown)
         if anchor:IsVisible() then cooldown:SetCooldown(GetTime(), cooldown.durationSeconds) end
@@ -33,15 +40,12 @@ local function CreatePreview(page, content)
         local db = CDM.db
         local width, height = db.totemBarIconWidth, db.totemBarIconHeight
         local span = (#buttons - 1) * ((db.totemBarVertical and height or width) + db.totemBarSpacing)
-        -- Align with the checkbox, leaving room for the largest icons in the scroll frame.
-        local x, y = 475, math.max(13, height / 2 - 16)
-        if db.totemBarVertical then
-            y = y + span / 2
-        else
-            x = math.min(x, content:GetWidth() + 18 - (span + width) / 2)
-        end
-        anchor:ClearAllPoints()
-        anchor:SetPoint("CENTER", content, "TOPLEFT", x, -y)
+        local barWidth = width + (db.totemBarVertical and 0 or span)
+        local barHeight = height + (db.totemBarVertical and span or 0)
+        -- Scale only the sample when it would extend into the controls or below the last row.
+        local scale = math.min(1, 156 / barWidth, 360 / barHeight)
+        panel:SetSize(barWidth * scale + 12, barHeight * scale + 12)
+        anchor:SetScale(scale)
         for _, button in ipairs(buttons) do
             CDM:StyleTotemIcon(button, button.texture, button.cooldown)
         end
@@ -65,7 +69,7 @@ local function CreatePreview(page, content)
     Start()
 end
 
-local function CreateTotemBarTab(page)
+function ns.CreateTotemBarSettings(page, header)
     local root = UI.CreateScrollableTab(page, "CDM_TotemBarScrollFrame", 492, 650)
     local controls = page.controls
     CreatePreview(page, root)
@@ -126,7 +130,7 @@ local function CreateTotemBarTab(page)
 
     local enabledClasses = CDM.db.totemBarClasses
     local enabled = type(enabledClasses) == "table" and enabledClasses[class] == true
-    controls.totemBarClasses = UI.CreateModernCheckbox(root, L["Enable Totem Bar for this class"],
+    controls.totemBarClasses = UI.CreateModernCheckbox(page, L["Enable Totem Bar for this class"],
         enabled, function(checked)
             local current = CDM.db.totemBarClasses
             local classes = type(current) == "table" and CopyTable(current) or {}
@@ -134,7 +138,7 @@ local function CreateTotemBarTab(page)
             Set("totemBarClasses", next(classes) and classes or nil)
             UpdateEnabled(checked)
         end)
-    controls.totemBarClasses:SetPoint("TOPLEFT", root, "TOPLEFT", -34, 0)
+    controls.totemBarClasses:SetPoint("LEFT", header, "LEFT", 0, 0)
 
     Header(L["Layout"], 44)
     local function GrowthKey()
@@ -187,5 +191,3 @@ local function CreateTotemBarTab(page)
         ySlider:UpdateUIValue(y)
     end)
 end
-
-API:RegisterConfigTab("totembar", L["Totem Bar"], CreateTotemBarTab, 11.3)

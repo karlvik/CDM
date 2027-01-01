@@ -138,6 +138,12 @@ local function PlayBuffOverrideNotification(ov, spellID, onHide)
     return false
 end
 
+function CDM:PlayCooldownNotification(ov, spellID, ready)
+    if AreBuffNotificationsReady() then
+        PlayBuffOverrideNotification(ov, spellID, ready)
+    end
+end
+
 local function MarkSafe(set, id)
     if IsSafeNumber(id) then set[id] = true end
 end

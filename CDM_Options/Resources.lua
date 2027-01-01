@@ -942,7 +942,6 @@ local function CreateResourcesTab(page, tabId)
     local scrollFrames = {}
     ShowBarSettings = function(classKey, barKey, resetScroll)
         barEnabled:SetChecked(ns.ResourceLoadUI.GetLoadMode(classKey, barKey) ~= "never")
-        resourceDropdown:OverrideText(BAR_DISPLAY_NAMES[barKey] or barKey)
         local builders = { appearance = BuildAppearance, layout = BuildLayout, text = BuildText }
         if barKey == "Mana" then builders.load = BuildManaLoad end
         for _, info in ipairs(tabInfo) do
@@ -959,9 +958,26 @@ local function CreateResourcesTab(page, tabId)
         end
     end
 
+    -- Totems use per-class settings. Keep the last resource available for search.
+    local totemPage
+    local function ShowTotemPage(show)
+        if show and not totemPage then
+            totemPage = CreateFrame("Frame", nil, page)
+            totemPage.controls = {}
+            totemPage:SetPoint("TOPLEFT", 0, -65)
+            totemPage:SetPoint("BOTTOMRIGHT")
+            ns.CreateTotemBarSettings(totemPage, subTabs.barFrame)
+        end
+        if totemPage then totemPage:SetShown(show) end
+        rightArea:SetShown(not show)
+        barEnabled:SetShown(not show)
+        resourceDropdown:OverrideText(show and L["Totem Bar"] or BAR_DISPLAY_NAMES[selectedBarKey] or selectedBarKey)
+    end
+
     local function SelectBar(classKey, barKey)
         selectedClassKey = classKey
         selectedBarKey = barKey
+        ShowTotemPage(false)
         subTabs.tabButtons.load:SetShown(barKey == "Mana")
         if barKey ~= "Mana" and currentSubTab == "load" then
             subTabs.selectTab("appearance")
@@ -987,6 +1003,12 @@ local function CreateResourcesTab(page, tabId)
     local faint = UI.TextColors.faint
     local notLoadedColor = CreateColor(faint.r, faint.g, faint.b, 1)
 
+    local function BarMenuLabel(label, loaded)
+        if loaded then return label end
+        -- Inline color survives the menu skin's font and selection recolor.
+        return notLoadedColor:WrapTextInColorCode(label .. " " .. L["(Not loaded)"])
+    end
+
     -- The runtime's active list covers spec, learned spells and load conditions.
     local function IsBarLoaded(barKey)
         for _, activeKey in ipairs(CDM.activeBarKeys or {}) do
@@ -995,20 +1017,20 @@ local function CreateResourcesTab(page, tabId)
         return false
     end
 
+    local function SelectTotemBar()
+        ShowTotemPage(true)
+    end
+    ns.SelectTotemBar = SelectTotemBar
+
     resourceDropdown:SetupMenu(function(_, rootDescription)
-        local classBars = CDM.CLASS_BARS
-        if not classBars then return end
+        local classBars = CDM.CLASS_BARS or {}
         for _, classKey in ipairs({ "General", playerClass }) do
             local bars = classBars[classKey]
             if bars and #bars > 0 then
                 for _, barKey in ipairs(bars) do
                     local label = BAR_DISPLAY_NAMES[barKey] or barKey
-                    if not IsBarLoaded(barKey) then
-                        -- Inline color survives the menu skin's font and selection recolor.
-                        label = notLoadedColor:WrapTextInColorCode(label .. " " .. L["(Not loaded)"])
-                    end
-                    rootDescription:CreateRadio(label,
-                        function() return selectedClassKey == classKey and selectedBarKey == barKey end,
+                    rootDescription:CreateRadio(BarMenuLabel(label, IsBarLoaded(barKey)),
+                        function() return rightArea:IsShown() and selectedClassKey == classKey and selectedBarKey == barKey end,
                         function()
                             -- Rebuilding panels closes menus; let the selection finish first.
                             C_Timer.After(0, function()
@@ -1019,6 +1041,10 @@ local function CreateResourcesTab(page, tabId)
                 end
             end
         end
+        local classes = CDM.db.totemBarClasses
+        local enabled = type(classes) == "table" and classes[playerClass] == true
+        rootDescription:CreateRadio(BarMenuLabel(L["Totem Bar"], enabled),
+            function() return not rightArea:IsShown() end, SelectTotemBar)
     end)
 
     local bars = CDM.CLASS_BARS and CDM.CLASS_BARS[playerClass]
@@ -1039,6 +1065,12 @@ local function CreateResourcesTab(page, tabId)
 
     ns.SelectResourceBar = SelectBar
     function page.OpenSearchSection(id, resource, header)
+        if id == "totembar" then
+            SelectTotemBar()
+            return totemPage
+        end
+        if totemPage and totemPage:IsShown() then ShowTotemPage(false) end
+        if not id then return page end
         if header == "Visibility" and selectedBarKey == "Mana" then id = "load" end
         if id == "conditions" and not subTabs.tabButtons[id]:IsShown()
             or header == "Tag (Value Text)" and not resource and USES_RECHARGE_TEXT[selectedBarKey]

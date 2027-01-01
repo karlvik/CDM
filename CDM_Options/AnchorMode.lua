@@ -698,10 +698,12 @@ local function UpdateDrag()
         end
     end
 
+    local moved = dragging.dx ~= dx or dragging.dy ~= dy
     dragging.dx, dragging.dy = dx, dy
     frame:ClearAllPoints()
     frame:SetPoint(dragging.point, dragging.relativeTo, dragging.relativePoint,
         dragging.originX + dx, dragging.originY + dy)
+    if moved and CDM.QueueAuraPositions then CDM.QueueAuraPositions() end
     UpdateOverlayBounds(dragging.overlay)
 end
 
@@ -747,6 +749,7 @@ local function ApplyEntryOffsets(entry, x, y, runApply)
     entry.setOffsets(x, y)
     if runApply then
         entry.apply()
+        if CDM.QueueAuraPositions then CDM.QueueAuraPositions() end
     else
         pendingCombatRefresh = true
     end
@@ -1389,7 +1392,9 @@ local function GetSettingsTarget(key)
     elseif key == "cast_bar" then
         return "castbar"
     elseif key == "totem_bar" then
-        return "totembar"
+        return "resources", function()
+            if ns.SelectTotemBar then ns.SelectTotemBar() end
+        end
     elseif resourceKey then
         return "resources", function()
             if ns.SelectResourceBar and ns.GetResourceBarClassKey then

@@ -109,18 +109,14 @@ local function CreateLayoutTab(page)
     buttons:SetPoint("TOPLEFT", Shared.LEFT_INSET, stripBottom)
     buttons:SetPoint("TOPRIGHT", -10, stripBottom)
     buttons:SetHeight(26)
-    local actions = CreateFrame("Frame", nil, buttons)
-    actions:SetPoint("LEFT")
-    actions:SetSize(Shared.GROUP_ROW_W, 26)
-    local function AddButton(label, point)
-        local button = UI.CreateTextButton(actions)
-        button:SetSize((Shared.GROUP_ROW_W - 4) / 2, 22)
-        button:SetPoint(point)
-        button:SetText(label)
-        return button
+    local dropdown = UI.CreateDropdown(buttons)
+    dropdown:SetPoint("LEFT")
+    dropdown:SetSize(Shared.GROUP_ROW_W, 26)
+    page.viewerDropdown = dropdown
+    local labels = { essential = L["Essential"], utility = L["Utility"], buffs = L["Buffs"] }
+    local function CurrentViewer()
+        return editor.buffs and "buffs" or editor.cooldownBarView
     end
-    editor.addGroup = AddButton(L["Add Group"], "LEFT")
-    editor.addBuffGroup = AddButton(L["Add Buff Group"], "RIGHT")
     local columnX = (Shared.LEFT_INSET + Shared.GROUP_ROW_W + Shared.RIGHT_X) / 2
     UI.CreatePagePanels(page, buttons, 10, buttons:GetHeight() / 2 + 2, columnX)
 
@@ -158,11 +154,30 @@ local function CreateLayoutTab(page)
     end
     function editor.SetViewer(buffs)
         editor.buffs = buffs
+        dropdown:OverrideText(labels[CurrentViewer()])
         editor.buffStrip:SetShown(buffs)
         editor.cooldownStrip:SetShown(not buffs)
     end
+    function editor.QueueOverrideRefresh()
+        editor.QueueCooldownList()
+        editor.QueueBuffList()
+    end
     ns._CreateBuffGroupsPanel(page, editor)
     ns._CreateCooldownGroupsPanel(page, editor)
+    dropdown:SetupMenu(function(_, root)
+        for _, view in ipairs({ "essential", "utility", "buffs" }) do
+            root:CreateRadio(labels[view], function() return CurrentViewer() == view end, function()
+                if CurrentViewer() == view then return end
+                if view == "buffs" then
+                    ns.SelectBuffViewer(true)
+                else
+                    ns.SelectCooldownBar(view, true)
+                end
+            end)
+        end
+        root:CreateButton(L["+ Group"], editor.AddGroup)
+        root:CreateButton(L["+ Buff group"], editor.AddBuffGroup)
+    end)
     editor.SetViewer(false)
 end
 

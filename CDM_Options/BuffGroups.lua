@@ -318,8 +318,6 @@ local function CreateBuffGroupsPanel(page, editor)
         ShowViewerSettings()
         RefreshLeftPanelIfNeeded()
     end)
-    local viewerSelector = UI.CreateViewerSelector(iconGridFrame, function() return "buffs" end)
-    viewerSelector:SetPoint("TOPLEFT", GRID_FRAME_INSET, -GRID_FRAME_INSET)
     local iconGridHover = iconGridFrame:CreateTexture(nil, "HIGHLIGHT")
     iconGridHover:SetAllPoints()
     iconGridHover:SetColorTexture(1, 0.82, 0, 0.06)
@@ -614,543 +612,73 @@ local function CreateBuffGroupsPanel(page, editor)
     local spellIconBorders = {}
 
     local function BuildOverrideSection(rc, yOff, spellID, groupIndex, existingOv, ensureOv, defaults, placeholderOpts, isCustomBuff, context)
-        local save = context and context.save or SaveAndRefresh
-        local refresh = context and context.refresh or function() ShowSpellSettings(spellID, groupIndex) end
-        local registerDropdown = context and context.registerDropdown or RegisterRightPanelDropdown
-        do
-            local currentIcon = existingOv and existingOv.customIcon
-            local hasIcon = type(currentIcon) == "table" and tonumber(currentIcon.id)
+        local refresh = context.refresh or function() ShowSpellSettings(spellID, groupIndex) end
+        local registerDropdown = context.registerDropdown or RegisterRightPanelDropdown
+        local spec, iconContainer = context.spec, context.icon
+        local promoted = placeholderOpts and placeholderOpts.promoted
+        local panel
+        panel, yOff = Shared.CreateSpellEditor(rc, yOff, iconContainer, {
+            id = spellID, spec = spec, buff = true, defaults = defaults,
+            read = function() return Shared.GetMergedOverrideEntry(context.map(), spellID) end,
+            save = context.save or SaveAndRefresh, refresh = refresh, queue = context.queue,
+        })
+        local save = panel.Save
+        local open
+        yOff, open = panel.Section("general", L["General"], yOff)
+        if open then
+            do
+                local currentIcon = existingOv and existingOv.customIcon
+                local hasIcon = type(currentIcon) == "table" and tonumber(currentIcon.id)
 
-            local iconBtn = UI.CreateTextButton(rc)
-            iconBtn:SetSize(110, 22)
-            iconBtn:SetPoint("TOPLEFT", 0, yOff)
-            iconBtn:SetText(L["Custom Icon"])
-            iconBtn:SetScript("OnClick", function()
-                UI.ShowCustomIconPopup(currentIcon, function(result)
-                    local ov = ensureOv()
-                    if not ov then return end
-                    ov.customIcon = result
-                    if result then API.buffCustomIconsInUse = true end
-                    save()
-                    refresh()
-                end)
-            end)
-
-            local iconPreview = rc:CreateTexture(nil, "ARTWORK")
-            iconPreview:SetSize(20, 20)
-            iconPreview:SetPoint("LEFT", iconBtn, "RIGHT", 8, 0)
-            iconPreview:SetTexCoord(0.08, 0.92, 0.08, 0.92)
-
-            local iconLabel = rc:CreateFontString(nil, "OVERLAY", "CDM_Font12")
-            iconLabel:SetPoint("LEFT", iconPreview, "RIGHT", 6, 0)
-
-            if hasIcon then
-                local tex, kindLabel
-                if currentIcon.kind == "item" then
-                    tex = C_Item.GetItemIconByID(currentIcon.id)
-                    if not tex then C_Item.RequestLoadItemDataByID(currentIcon.id) end
-                    kindLabel = L["Item"]
-                elseif currentIcon.kind == "texture" then
-                    tex = currentIcon.id
-                    kindLabel = L["Icon ID"]
-                else
-                    tex = C_Spell.GetSpellTexture(currentIcon.id)
-                    kindLabel = L["Spell"]
-                end
-                iconPreview:SetTexture(tex)
-                iconLabel:SetText(string.format("%s %d", kindLabel, currentIcon.id))
-                UI.SetTextSubtle(iconLabel)
-            else
-                iconPreview:SetTexture(nil)
-                iconLabel:SetText(L["Default"])
-                UI.SetTextFaint(iconLabel)
-            end
-
-            yOff = yOff - 36
-        end
-
-        if context and context.buildAppearance then
-            yOff = context.buildAppearance(yOff)
-        end
-
-        local customTextChecked = existingOv and existingOv.customTextEnabled or false
-        local customTextCheckbox = UI.CreateModernCheckbox(rc, L["Custom Text"], customTextChecked,
-            function(checked)
-                local ov = ensureOv()
-                if not ov then return end
-                ov.customTextEnabled = checked or nil
-                save()
-                refresh()
-            end)
-        customTextCheckbox:SetPoint("TOPLEFT", 0, yOff)
-        yOff = yOff - 36
-
-        if customTextChecked then
-            local textLabel = rc:CreateFontString(nil, "OVERLAY", "CDM_Font14")
-            textLabel:SetText(L["Text"])
-            textLabel:SetPoint("TOPLEFT", 20, yOff - 4)
-
-            local textBox = UI.CreateEditBox(rc)
-            textBox:SetSize(220, 22)
-            textBox:SetPoint("LEFT", textLabel, "RIGHT", 12, 0)
-            textBox:SetMaxLetters(200)
-            textBox:SetText(existingOv and existingOv.customText or "")
-            textBox:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
-            textBox:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
-            textBox:SetScript("OnEditFocusLost", function(self)
-                local ov = ensureOv()
-                if not ov then return end
-                local val = self:GetText()
-                val = (val ~= "") and val or nil
-                if ov.customText == val then return end
-                ov.customText = val
-                save()
-            end)
-            yOff = yOff - 34
-
-            local currentSize = existingOv and existingOv.customTextFontSize or 14
-
-            local sizeBox = UI.CreateEditBox(rc)
-            sizeBox:SetSize(36, 22)
-            sizeBox:SetPoint("TOPLEFT", textBox, "BOTTOMLEFT", 0, -12)
-            sizeBox:SetJustifyH("CENTER")
-            sizeBox:SetNumeric(true)
-            sizeBox:SetMaxLetters(2)
-            sizeBox:SetText(tostring(currentSize))
-            sizeBox:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
-            sizeBox:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
-            sizeBox:SetScript("OnEditFocusLost", function(self)
-                local size = tonumber(self:GetText())
-                local ov = size and ensureOv()
-                if not ov then
-                    self:SetText(tostring(currentSize))
-                    return
-                end
-                size = math.max(6, math.min(48, size))
-                self:SetText(tostring(size))
-                if size == currentSize then return end
-                currentSize = size
-                ov.customTextFontSize = size
-                save()
-            end)
-
-            local sizeLabel = rc:CreateFontString(nil, "OVERLAY", "CDM_Font14")
-            sizeLabel:SetText(L["Size"])
-            sizeLabel:SetPoint("LEFT", rc, "LEFT", 20, 0)
-            sizeLabel:SetPoint("TOP", sizeBox, "TOP", 0, -4)
-            yOff = yOff - 34
-        end
-
-        local soundChecked = existingOv and existingOv.soundEnabled or false
-        local soundCheckbox = UI.CreateModernCheckbox(
-            rc,
-            L["Play Sound"],
-            soundChecked,
-            function(checked)
-                local ov = ensureOv()
-                if not ov then return end
-                ov.soundEnabled = checked or nil
-                if checked then
-                    ov.ttsEnabled = nil
-                    ov.ttsOnShow = nil
-                    ov.ttsOnHide = nil
-                    ov.ttsOnShowEnabled = nil
-                    ov.ttsOnHideEnabled = nil
-                    if not ov.soundOnShowEnabled and not ov.soundOnHideEnabled then
-                        ov.soundOnShowEnabled = true
-                    end
-                else
-                    ov.soundOnShow = nil
-                    ov.soundOnHide = nil
-                    ov.soundOnShowEnabled = nil
-                    ov.soundOnHideEnabled = nil
-                end
-                save()
-                refresh()
-            end
-        )
-        soundCheckbox:SetPoint("TOPLEFT", 0, yOff)
-        yOff = yOff - 36
-
-        if soundChecked then
-            local ov = existingOv or {}
-
-            local soundOnShowEnabled = ov.soundOnShowEnabled or false
-            local soundOnShowCheckbox
-            soundOnShowCheckbox = UI.CreateModernCheckbox(rc, L["On Show"], soundOnShowEnabled,
-                function(checked)
-                    local o = ensureOv()
-                    if not o then return end
-                    if not checked and o.soundOnHideEnabled == false then
-                        soundOnShowCheckbox:SetChecked(true)
-                        return
-                    end
-                    o.soundOnShowEnabled = checked
-                    if not checked then o.soundOnShow = nil end
-                    save()
-                    refresh()
-                end
-            )
-            soundOnShowCheckbox:SetPoint("TOPLEFT", 20, yOff)
-            yOff = yOff - 30
-
-            if soundOnShowEnabled then
-                local showDropdown = registerDropdown(
-                    UI.CreateDropdown(rc)
-                )
-                showDropdown:SetWidth(220)
-                showDropdown:SetPoint("TOPLEFT", 26, yOff)
-                showDropdown:SetDefaultText(ov.soundOnShow or "None")
-                UI.SetupMediaDropdown(showDropdown, "sound",
-                    function() return ov.soundOnShow or "None" end,
-                    function(name)
-                        local o = ensureOv()
-                        local val = (name ~= "None") and name or nil
-                        if o then o.soundOnShow = val end
-                        ov.soundOnShow = val
-                        showDropdown:SetDefaultText(name)
+                local iconBtn = UI.CreateTextButton(rc)
+                iconBtn:SetSize(110, 22)
+                iconBtn:SetPoint("TOPLEFT", 0, yOff)
+                iconBtn:SetText(L["Custom Icon"])
+                iconBtn:SetScript("OnClick", function()
+                    UI.ShowCustomIconPopup(currentIcon, function(result)
+                        local ov = ensureOv()
+                        if not ov then return end
+                        ov.customIcon = result
+                        if result then API.buffCustomIconsInUse = true end
                         save()
-                    end
-                )
-                yOff = yOff - 40
-            end
-
-            local soundOnHideEnabled = ov.soundOnHideEnabled or false
-            local soundOnHideCheckbox
-            soundOnHideCheckbox = UI.CreateModernCheckbox(rc, L["On Hide"], soundOnHideEnabled,
-                function(checked)
-                    local o = ensureOv()
-                    if not o then return end
-                    if not checked and o.soundOnShowEnabled == false then
-                        soundOnHideCheckbox:SetChecked(true)
-                        return
-                    end
-                    o.soundOnHideEnabled = checked
-                    if not checked then o.soundOnHide = nil end
-                    save()
-                    refresh()
-                end
-            )
-            soundOnHideCheckbox:SetPoint("TOPLEFT", 20, yOff)
-            yOff = yOff - 30
-
-            if soundOnHideEnabled then
-                local hideDropdown = registerDropdown(
-                    UI.CreateDropdown(rc)
-                )
-                hideDropdown:SetWidth(220)
-                hideDropdown:SetPoint("TOPLEFT", 26, yOff)
-                hideDropdown:SetDefaultText(ov.soundOnHide or "None")
-                UI.SetupMediaDropdown(hideDropdown, "sound",
-                    function() return ov.soundOnHide or "None" end,
-                    function(name)
-                        local o = ensureOv()
-                        local val = (name ~= "None") and name or nil
-                        if o then o.soundOnHide = val end
-                        ov.soundOnHide = val
-                        hideDropdown:SetDefaultText(name)
-                        save()
-                    end
-                )
-                yOff = yOff - 40
-            end
-        end
-
-        local ttsChecked = existingOv and existingOv.ttsEnabled or false
-        local ttsCheckbox = UI.CreateModernCheckbox(
-            rc,
-            L["Text to Speech"],
-            ttsChecked,
-            function(checked)
-                local ov = ensureOv()
-                if not ov then return end
-                ov.ttsEnabled = checked or nil
-                if checked then
-                    ov.soundEnabled = nil
-                    ov.soundOnShow = nil
-                    ov.soundOnHide = nil
-                    ov.soundOnShowEnabled = nil
-                    ov.soundOnHideEnabled = nil
-                    if not ov.ttsOnShowEnabled and not ov.ttsOnHideEnabled then
-                        ov.ttsOnShowEnabled = true
-                    end
-                else
-                    ov.ttsOnShow = nil
-                    ov.ttsOnHide = nil
-                    ov.ttsOnShowEnabled = nil
-                    ov.ttsOnHideEnabled = nil
-                end
-                save()
-                refresh()
-            end
-        )
-        ttsCheckbox:SetPoint("TOPLEFT", 0, yOff)
-        yOff = yOff - 36
-
-        if ttsChecked then
-            local ov = existingOv or {}
-
-            local voiceBtn = UI.CreateTextButton(rc)
-            voiceBtn:SetSize(120, 22)
-            voiceBtn:SetText(L["Voice Settings"])
-            voiceBtn:SetPoint("LEFT", ttsCheckbox, "LEFT", 200, 0)
-            voiceBtn:SetScript("OnClick", function()
-                if ChatConfigFrame then
-                    ChatConfigFrame:Show()
-                    if ChatConfigFrameChatTabManager and VOICE_WINDOW_ID then
-                        ChatConfigFrameChatTabManager:UpdateSelection(VOICE_WINDOW_ID)
-                    end
-                end
-            end)
-
-            local ttsOnShowEnabled = ov.ttsOnShowEnabled or false
-            local ttsOnShowCheckbox
-            ttsOnShowCheckbox = UI.CreateModernCheckbox(rc, L["On Show"], ttsOnShowEnabled,
-                function(checked)
-                    local o = ensureOv()
-                    if not o then return end
-                    if not checked and not o.ttsOnHideEnabled then
-                        ttsOnShowCheckbox:SetChecked(true)
-                        return
-                    end
-                    o.ttsOnShowEnabled = checked or nil
-                    if not checked then o.ttsOnShow = nil end
-                    save()
-                    refresh()
-                end
-            )
-            ttsOnShowCheckbox:SetPoint("TOPLEFT", 20, yOff)
-            yOff = yOff - 30
-
-            if ttsOnShowEnabled then
-                local ttsShowBox = UI.CreateEditBox(rc)
-                ttsShowBox:SetSize(140, 22)
-                ttsShowBox:SetPoint("TOPLEFT", 26, yOff)
-                ttsShowBox:SetMaxLetters(200)
-                ttsShowBox:SetText(ov.ttsOnShow or "")
-                ttsShowBox:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
-                ttsShowBox:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
-                ttsShowBox:SetScript("OnEditFocusLost", function(self)
-                    local o = ensureOv()
-                    local val = self:GetText()
-                    val = (val ~= "") and val or nil
-                    if o then o.ttsOnShow = val end
-                    ov.ttsOnShow = val
-                    save()
+                        refresh()
+                    end)
                 end)
-                local ttsShowHint = rc:CreateFontString(nil, "OVERLAY", "CDM_Font12")
-                ttsShowHint:SetText(L["(empty = spell name)"])
-                UI.SetTextMuted(ttsShowHint)
-                ttsShowHint:SetPoint("LEFT", ttsShowBox, "RIGHT", 6, 0)
-                yOff = yOff - 28
-            end
 
-            local ttsOnHideEnabled = ov.ttsOnHideEnabled or false
-            local ttsOnHideCheckbox
-            ttsOnHideCheckbox = UI.CreateModernCheckbox(rc, L["On Hide"], ttsOnHideEnabled,
-                function(checked)
-                    local o = ensureOv()
-                    if not o then return end
-                    if not checked and not o.ttsOnShowEnabled then
-                        ttsOnHideCheckbox:SetChecked(true)
-                        return
-                    end
-                    o.ttsOnHideEnabled = checked or nil
-                    if not checked then o.ttsOnHide = nil end
-                    save()
-                    refresh()
-                end
-            )
-            ttsOnHideCheckbox:SetPoint("TOPLEFT", 20, yOff)
-            yOff = yOff - 30
+                local iconPreview = rc:CreateTexture(nil, "ARTWORK")
+                iconPreview:SetSize(20, 20)
+                iconPreview:SetPoint("LEFT", iconBtn, "RIGHT", 8, 0)
+                iconPreview:SetTexCoord(0.08, 0.92, 0.08, 0.92)
 
-            if ttsOnHideEnabled then
-                local ttsHideBox = UI.CreateEditBox(rc)
-                ttsHideBox:SetSize(140, 22)
-                ttsHideBox:SetPoint("TOPLEFT", 26, yOff)
-                ttsHideBox:SetMaxLetters(200)
-                ttsHideBox:SetText(ov.ttsOnHide or "")
-                ttsHideBox:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
-                ttsHideBox:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
-                ttsHideBox:SetScript("OnEditFocusLost", function(self)
-                    local o = ensureOv()
-                    local val = self:GetText()
-                    val = (val ~= "") and val or nil
-                    if o then o.ttsOnHide = val end
-                    ov.ttsOnHide = val
-                    save()
-                end)
-                local ttsHideHint = rc:CreateFontString(nil, "OVERLAY", "CDM_Font12")
-                ttsHideHint:SetText(L["(empty = spell name)"])
-                UI.SetTextMuted(ttsHideHint)
-                ttsHideHint:SetPoint("LEFT", ttsHideBox, "RIGHT", 6, 0)
-                yOff = yOff - 28
-            end
-        end
+                local iconLabel = rc:CreateFontString(nil, "OVERLAY", "CDM_Font12")
+                iconLabel:SetPoint("LEFT", iconPreview, "RIGHT", 6, 0)
 
-        if placeholderOpts and not isCustomBuff then
-            -- Promoted (cooldown-row) buffs default to showing a placeholder, so
-            -- they store the opt-out instead of the opt-in.
-            local promoted = placeholderOpts.promoted
-            local placeholderChecked
-            if promoted then
-                placeholderChecked = not (existingOv and existingOv.hidePlaceholder)
-            else
-                placeholderChecked = (existingOv and existingOv.placeholder) or false
-            end
-            local placeholderCheckbox = UI.CreateModernCheckbox(
-                rc,
-                L["Show Placeholder"],
-                placeholderChecked,
-                function(checked)
-                    local ov = ensureOv()
-                    if not ov then return end
-                    if promoted then
-                        ov.hidePlaceholder = (not checked) or nil
+                if hasIcon then
+                    local tex, kindLabel
+                    if currentIcon.kind == "item" then
+                        tex = C_Item.GetItemIconByID(currentIcon.id)
+                        if not tex then C_Item.RequestLoadItemDataByID(currentIcon.id) end
+                        kindLabel = L["Item"]
+                    elseif currentIcon.kind == "texture" then
+                        tex = currentIcon.id
+                        kindLabel = L["Icon ID"]
                     else
-                        ov.placeholder = checked or nil
+                        tex = C_Spell.GetSpellTexture(currentIcon.id)
+                        kindLabel = L["Spell"]
                     end
-                    save()
+                    iconPreview:SetTexture(tex)
+                    iconLabel:SetText(string.format("%s %d", kindLabel, currentIcon.id))
+                    UI.SetTextSubtle(iconLabel)
+                else
+                    iconPreview:SetTexture(nil)
+                    iconLabel:SetText(L["Default"])
+                    UI.SetTextFaint(iconLabel)
                 end
-            )
-            placeholderCheckbox:SetPoint("TOPLEFT", 0, yOff)
-            if not placeholderOpts.isStatic then
-                placeholderCheckbox.checkbox:Disable()
+
+                yOff = yOff - 36
             end
-            yOff = yOff - 36
-        end
 
-        if isCustomBuff then return yOff end
-
-        yOff = yOff - 10
-        local thresholdHeader = rc:CreateFontString(nil, "ARTWORK", "CDM_Font18")
-        thresholdHeader:SetPoint("TOPLEFT", 0, yOff)
-        thresholdHeader:SetText(L["Thresholds"])
-        thresholdHeader:SetTextColor(CDM_C.GOLD.r, CDM_C.GOLD.g, CDM_C.GOLD.b, 1)
-        yOff = yOff - 34
-
-        if context and context.buildThresholds then
-            yOff = context.buildThresholds(yOff)
-        end
-        if not isCustomBuff then
-            yOff = Shared.BuildStackThresholdWidgets(rc, yOff, {
-                existingOv = existingOv,
-                ensureOv = ensureOv,
-                save = save,
-                onToggle = refresh,
-            })
-        end
-
-        yOff = yOff - 10
-        local overrideHeader = rc:CreateFontString(nil, "ARTWORK", "CDM_Font18")
-        overrideHeader:SetPoint("TOPLEFT", 0, yOff)
-        overrideHeader:SetText(L["Per-Spell Overrides"])
-        overrideHeader:SetTextColor(CDM_C.GOLD.r, CDM_C.GOLD.g, CDM_C.GOLD.b, 1)
-        yOff = yOff - 34
-
-        local hideCdChecked = existingOv and existingOv.hideCooldown or false
-        local hideVisualsChecked = existingOv and existingOv.hideVisuals or false
-        local hideCdCheckbox, hideVisualsCheckbox
-
-        if not isCustomBuff then
-            hideCdCheckbox = UI.CreateModernCheckbox(
-                rc,
-                L["Hide Cooldown Timer"],
-                hideCdChecked,
-                function(checked)
-                    local ov = ensureOv()
-                    if not ov then return end
-                    ov.hideCooldown = checked or nil
-                    save()
-                end
-            )
-            hideCdCheckbox:SetPoint("TOPLEFT", 0, yOff)
-            yOff = yOff - 36
-
-            local hideStacksCheckbox = UI.CreateModernCheckbox(rc, L["Hide Stacks"],
-                existingOv and existingOv.hideStacks == true or false,
-                function(checked)
-                    local ov = ensureOv()
-                    if not ov then return end
-                    ov.hideStacks = checked or nil
-                    save()
-                end)
-            hideStacksCheckbox:SetPoint("TOPLEFT", 0, yOff)
-            yOff = yOff - 36
-        end
-
-        if not isCustomBuff then
-            hideVisualsCheckbox = UI.CreateModernCheckbox(
-                rc,
-                L["Hide Icon"],
-                hideVisualsChecked,
-                function(checked)
-                    local ov = ensureOv()
-                    if not ov then return end
-                    ov.hideVisuals = checked or nil
-                    save()
-                end
-            )
-            hideVisualsCheckbox:SetPoint("TOPLEFT", 0, yOff)
-            yOff = yOff - 36
-
-            local showSingleCheckbox = UI.CreateModernCheckbox(rc, L["Show Single Stack"],
-                existingOv and existingOv.stackTextShowSingle == true or false,
-                function(checked)
-                    local ov = ensureOv()
-                    if not ov then return end
-                    ov.stackTextShowSingle = checked or nil
-                    save()
-                end)
-            showSingleCheckbox:SetPoint("TOPLEFT", 0, yOff)
-            yOff = yOff - 36
-        end
-
-        if not isCustomBuff then
-            yOff = Shared.BuildTextOverrideWidgets(rc, yOff, {
-                showHeader = false,
-                existingOv = existingOv,
-                ensureOv = ensureOv,
-                defaults = defaults,
-                fields = {
-                    cdSize = "cooldownFontSize", cdColor = "cooldownColor",
-                    chargeSize = "countFontSize", chargeColor = "countColor",
-                    chargePos = "countPosition", chargeX = "countOffsetX", chargeY = "countOffsetY",
-                },
-                colorAlpha = false,
-                save = save,
-                onToggle = refresh,
-                createDropdown = function(p) return registerDropdown(UI.CreateDropdown(p)) end,
-            })
-        end
-
-        return yOff
-    end
-
-    ns.BuildBuffOverrideSection = BuildOverrideSection
-
-    ShowSpellSettings = function(spellID, groupIndex)
-        pickerActiveGroupIndex = nil
-        if not spellID or not currentSpecID then
-            ClearRightPanel()
-            return
-        end
-
-        local displaySpellID = spellID
-
-        local _, rc = CreateRightScrollContent(700)
-
-        local cbEntry = GetCustomBuffEntry(displaySpellID)
-        local tex = (cbEntry and cbEntry.icon) or C_Spell.GetSpellTexture(displaySpellID)
-        local yOff, iconContainer = Shared.CreateSpellPanelHeader(rc, tex,
-            C_Spell.GetSpellName(displaySpellID) or L["Unknown"])
-
-        local existingColor = CDM.GetSpellBorderColor and CDM:GetSpellBorderColor(currentSpecID, spellID)
-        if existingColor and iconContainer.border then
-            iconContainer.border:SetBackdropBorderColor(existingColor.r, existingColor.g, existingColor.b, 1)
-        end
-
-        local function BuildAppearance(yOff)
+            local existingColor = API:GetSpellBorderColor(spec, spellID)
             local borderLabel = rc:CreateFontString(nil, "OVERLAY", "CDM_Font14")
             borderLabel:SetText(L["Border Color"])
             borderLabel:SetPoint("TOPLEFT", 0, yOff)
@@ -1159,71 +687,79 @@ local function CreateBuffGroupsPanel(page, editor)
             local colorInit = existingColor and
                 { r = existingColor.r or configR, g = existingColor.g or configG, b = existingColor.b or configB }
                 or { r = configR, g = configG, b = configB }
-            local borderColorPicker = UI.CreateSimpleColorPicker(rc, colorInit, function(r, g, b)
-                API:SaveSpell(currentSpecID, spellID, { r = r, g = g, b = b, a = 1 })
+            local function ResetBorder()
+                API:ClearSpellBorderColor(spec, spellID)
                 API:Refresh("BUFF_DATA")
-                if iconContainer.border then
-                    iconContainer.border:SetBackdropBorderColor(r, g, b, 1)
-                end
-                local leftBorder = spellIconBorders[spellID]
-                if leftBorder then
-                    leftBorder:SetBackdropBorderColor(r, g, b, 1)
-                end
-                UpdateGridOverrideBorders()
-            end)
-            borderColorPicker:SetPoint("LEFT", borderLabel, "RIGHT", 6, 0)
+                context.queue()
+                refresh()
+            end
+            local reset = Shared.SpellResetButton(rc, yOff, ResetBorder)
+            reset:SetShown(existingColor ~= nil)
+            local borderColorPicker = UI.CreateSimpleColorPicker(rc, colorInit, function(r, g, b)
+                API:SaveSpell(spec, spellID, { r = r, g = g, b = b, a = 1 })
+                API:Refresh("BUFF_DATA")
+                if iconContainer.border then iconContainer.border:SetBackdropBorderColor(r, g, b, 1) end
+                reset:Show()
+                panel.Update()
+                context.queue()
+            end, false, ResetBorder, existingColor ~= nil)
+            borderColorPicker:SetPoint("TOPLEFT", 122, yOff)
             yOff = yOff - 30
 
             iconContainer:EnableMouse(true)
             iconContainer:SetScript("OnMouseUp", function(_, button)
-                if button == "RightButton" then
-                    API:ClearSpellBorderColor(currentSpecID, spellID)
-                    API:Refresh("BUFF_DATA")
-                    ApplyConfiguredBorderColor(iconContainer.border)
-                    local leftBorder = spellIconBorders[spellID]
-                    if leftBorder then
-                        ApplyConfiguredBorderColor(leftBorder)
-                    end
-                    UpdateGridOverrideBorders()
-                    ShowSpellSettings(spellID, groupIndex)
-                end
+                if button == "RightButton" then ResetBorder() end
             end)
 
-            local glowEnabled = API:GetSpellGlowEnabled(currentSpecID, spellID)
-            local glowCheckbox = UI.CreateModernCheckbox(
-                rc,
-                L["Enable Glow"],
-                glowEnabled,
-                function(checked)
-                    API:SetSpellGlowEnabled(currentSpecID, spellID, checked or nil)
-                    ShowSpellSettings(spellID, groupIndex)
+            if placeholderOpts and not isCustomBuff then
+                -- Promoted (cooldown-row) buffs default to showing a placeholder, so
+                -- they store the opt-out instead of the opt-in.
+                local placeholderChecked
+                if promoted then
+                    placeholderChecked = not (existingOv and existingOv.hidePlaceholder)
+                else
+                    placeholderChecked = (existingOv and existingOv.placeholder) or false
                 end
-            )
-            glowCheckbox:SetPoint("TOPLEFT", 0, yOff)
-            yOff = yOff - 36
-
-            if glowEnabled then
-                yOff = UI.CreateSpellGlowTypeOverride(rc, yOff, currentSpecID, spellID, RegisterRightPanelDropdown)
+                local placeholderCheckbox = UI.CreateModernCheckbox(
+                    rc,
+                    L["Show Placeholder"],
+                    placeholderChecked,
+                    function(checked)
+                        local ov = ensureOv()
+                        if not ov then return end
+                        if promoted then
+                            ov.hidePlaceholder = (not checked) or nil
+                        else
+                            ov.placeholder = checked or nil
+                        end
+                        save()
+                    end
+                )
+                placeholderCheckbox:SetPoint("TOPLEFT", 0, yOff)
+                if not placeholderOpts.isStatic then
+                    placeholderCheckbox.checkbox:Disable()
+                end
+                yOff = yOff - 36
             end
 
-            local glowColorLabel = rc:CreateFontString(nil, "OVERLAY", "CDM_Font14")
-            glowColorLabel:SetText(L["Glow Color:"])
-            glowColorLabel:SetPoint("TOPLEFT", 0, yOff)
-
-            local existingGlowColor = API:GetSpellGlowColor(currentSpecID, spellID) or { r = 1, g = 1, b = 1 }
-            local glowColorPicker = UI.CreateSimpleColorPicker(rc, existingGlowColor, function(r, g, b)
-                API:SetSpellGlowColor(currentSpecID, spellID, { r = r, g = g, b = b })
-            end)
-            glowColorPicker:SetPoint("LEFT", glowColorLabel, "RIGHT", 6, 0)
-            yOff = yOff - 30
-            return yOff
+            if not isCustomBuff then
+                local hide = UI.CreateModernCheckbox(rc, L["Hide Icon"], existingOv and existingOv.hideVisuals, function(checked)
+                    local ov = ensureOv()
+                    if not ov then return end
+                    ov.hideVisuals = checked or nil
+                    save()
+                end)
+                hide:SetPoint("TOPLEFT", 0, yOff)
+                yOff = yOff - 30
+            end
         end
 
         local function BuildThresholds(yOff)
-            local stackEnabled, stackThreshold, stackOperator = API:GetSpellStackGlow(currentSpecID, spellID)
+            local stackEnabled, stackThreshold, stackOperator = API:GetSpellStackGlow(spec, spellID)
             local stackCheckbox = UI.CreateModernCheckbox(rc, L["Glow at Stacks"], stackEnabled, function(checked)
-                API:SetSpellStackGlow(currentSpecID, spellID, checked, stackThreshold, stackOperator)
-                ShowSpellSettings(spellID, groupIndex)
+                API:SetSpellStackGlow(spec, spellID, checked, stackThreshold, stackOperator)
+                context.queue()
+                refresh()
             end)
             stackCheckbox:SetPoint("TOPLEFT", 0, yOff)
             yOff = yOff - 30
@@ -1245,7 +781,7 @@ local function CreateBuffGroupsPanel(page, editor)
                 UI.SetupValueDropdown(operatorDropdown, operators, function() return stackOperator end, function(value, label)
                     stackOperator = value
                     operatorDropdown:SetDefaultText(label)
-                    API:SetSpellStackGlow(currentSpecID, spellID, true, stackThreshold, stackOperator)
+                    API:SetSpellStackGlow(spec, spellID, true, stackThreshold, stackOperator)
                 end)
                 local thresholdInput = UI.CreateEditBox(rc)
                 thresholdInput:SetSize(60, 22)
@@ -1259,8 +795,8 @@ local function CreateBuffGroupsPanel(page, editor)
                     if threshold == stackThreshold then return end
                     stackThreshold = threshold
                     -- Rebuilding the panel after a mode switch can release focus.
-                    if API:GetSpellStackGlow(currentSpecID, spellID) then
-                        API:SetSpellStackGlow(currentSpecID, spellID, true, stackThreshold, stackOperator)
+                    if API:GetSpellStackGlow(spec, spellID) then
+                        API:SetSpellStackGlow(spec, spellID, true, stackThreshold, stackOperator)
                     end
                 end)
                 thresholdInput:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
@@ -1273,6 +809,178 @@ local function CreateBuffGroupsPanel(page, editor)
             return yOff
         end
 
+        yOff, open = panel.Section("glow", L["Glow"], yOff)
+        if open then
+            local enabled = API:GetSpellGlowEnabled(spec, spellID)
+            local glow = UI.CreateModernCheckbox(rc, L["Enable Glow"], enabled, function(checked)
+                API:SetSpellGlowEnabled(spec, spellID, checked or nil)
+                context.queue()
+                refresh()
+            end)
+            glow:SetPoint("TOPLEFT", 0, yOff)
+            yOff = yOff - 30
+            if not isCustomBuff and not promoted then yOff = BuildThresholds(yOff) end
+            yOff = Shared.SpellGlowStyle(rc, yOff, API:GetSpellGlowType(spec, spellID),
+                API:GetSpellGlowColor(spec, spellID), registerDropdown,
+                function(kind)
+                    API:SetSpellGlowType(spec, spellID, kind)
+                    panel.Update()
+                    context.queue()
+                end,
+                function(color)
+                    API:SetSpellGlowColor(spec, spellID, color)
+                    panel.Update()
+                    context.queue()
+                end, refresh)
+        end
+
+        yOff, open = panel.Section("text", L["Text & Numbers"], yOff)
+        if open then
+            local customTextChecked = existingOv and existingOv.customTextEnabled or false
+            local customTextCheckbox = UI.CreateModernCheckbox(rc, L["Custom Text"], customTextChecked,
+                function(checked)
+                    local ov = ensureOv()
+                    if not ov then return end
+                    ov.customTextEnabled = checked or nil
+                    save()
+                    refresh()
+                end)
+            customTextCheckbox:SetPoint("TOPLEFT", 0, yOff)
+            yOff = yOff - 36
+
+            if customTextChecked then
+                local textLabel = rc:CreateFontString(nil, "OVERLAY", "CDM_Font14")
+                textLabel:SetText(L["Text"])
+                textLabel:SetPoint("TOPLEFT", 20, yOff - 4)
+
+                local textBox = UI.CreateEditBox(rc)
+                textBox:SetSize(220, 22)
+                textBox:SetPoint("LEFT", textLabel, "RIGHT", 12, 0)
+                textBox:SetMaxLetters(200)
+                textBox:SetText(existingOv and existingOv.customText or "")
+                textBox:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
+                textBox:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+                textBox:SetScript("OnEditFocusLost", function(self)
+                    local ov = ensureOv()
+                    if not ov then return end
+                    local val = self:GetText()
+                    val = (val ~= "") and val or nil
+                    if ov.customText == val then return end
+                    ov.customText = val
+                    save()
+                end)
+                yOff = yOff - 34
+
+                local currentSize = existingOv and existingOv.customTextFontSize or 14
+
+                local sizeBox = UI.CreateEditBox(rc)
+                sizeBox:SetSize(36, 22)
+                sizeBox:SetPoint("TOPLEFT", textBox, "BOTTOMLEFT", 0, -12)
+                sizeBox:SetJustifyH("CENTER")
+                sizeBox:SetNumeric(true)
+                sizeBox:SetMaxLetters(2)
+                sizeBox:SetText(tostring(currentSize))
+                sizeBox:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
+                sizeBox:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+                sizeBox:SetScript("OnEditFocusLost", function(self)
+                    local size = tonumber(self:GetText())
+                    local ov = size and ensureOv()
+                    if not ov then
+                        self:SetText(tostring(currentSize))
+                        return
+                    end
+                    size = math.max(6, math.min(48, size))
+                    self:SetText(tostring(size))
+                    if size == currentSize then return end
+                    currentSize = size
+                    ov.customTextFontSize = size
+                    save()
+                end)
+
+                local sizeLabel = rc:CreateFontString(nil, "OVERLAY", "CDM_Font14")
+                sizeLabel:SetText(L["Size"])
+                sizeLabel:SetPoint("LEFT", rc, "LEFT", 20, 0)
+                sizeLabel:SetPoint("TOP", sizeBox, "TOP", 0, -4)
+                yOff = yOff - 34
+            end
+
+            if not isCustomBuff then
+                local function Toggle(title, key)
+                    local box = UI.CreateModernCheckbox(rc, title, existingOv and existingOv[key] == true, function(checked)
+                        local ov = ensureOv()
+                        if not ov then return end
+                        ov[key] = checked or nil
+                        save()
+                    end)
+                    box:SetPoint("TOPLEFT", 0, yOff)
+                    yOff = yOff - 30
+                end
+                Toggle(L["Hide Cooldown Timer"], "hideCooldown")
+                Toggle(L["Hide Stacks"], "hideStacks")
+                Toggle(L["Show Single Stack"], "stackTextShowSingle")
+                yOff = Shared.BuildStackThresholdWidgets(rc, yOff, {
+                    existingOv = existingOv,
+                    ensureOv = ensureOv,
+                    save = save,
+                    onToggle = refresh,
+                })
+                yOff = Shared.BuildTextOverrideWidgets(rc, yOff, {
+                    existingOv = existingOv,
+                    ensureOv = ensureOv,
+                    defaults = defaults,
+                    fields = {
+                        cdSize = "cooldownFontSize", cdColor = "cooldownColor",
+                        chargeSize = "countFontSize", chargeColor = "countColor",
+                        chargePos = "countPosition", chargeX = "countOffsetX", chargeY = "countOffsetY",
+                    },
+                    colorAlpha = false,
+                    save = save,
+                    onToggle = refresh,
+                    createDropdown = function(p) return registerDropdown(UI.CreateDropdown(p)) end,
+                })
+            end
+        end
+        yOff, open = panel.Section("alerts", L["Alerts"], yOff)
+        if open then
+            yOff = Shared.BuildSpellAlerts(rc, yOff, existingOv, ensureOv, registerDropdown, save, refresh)
+        end
+        panel.Update()
+        return yOff
+    end
+
+    ns.BuildBuffOverrideSection = BuildOverrideSection
+
+    ShowSpellSettings = function(spellID, groupIndex)
+        pickerActiveGroupIndex = nil
+        if not spellID or not currentSpecID then
+            ClearRightPanel()
+            return
+        end
+
+        local displaySpellID = spellID
+
+        local rc = Shared.SpellScrollContent(editor.panel, CreateRightScrollContent, "buff" .. spellID)
+
+        local cbEntry = GetCustomBuffEntry(displaySpellID)
+        local tex = (cbEntry and cbEntry.icon) or C_Spell.GetSpellTexture(displaySpellID)
+        local yOff, iconContainer = Shared.CreateSpellPanelHeader(rc, tex,
+            C_Spell.GetSpellName(displaySpellID) or L["Unknown"])
+
+        local existingColor = CDM.GetSpellBorderColor and CDM:GetSpellBorderColor(currentSpecID, spellID)
+        if existingColor and iconContainer.border then
+            iconContainer.border:SetBackdropBorderColor(existingColor.r, existingColor.g, existingColor.b, 1)
+        end
+
+        local context = {
+            icon = iconContainer, spec = currentSpecID, queue = editor.QueueOverrideRefresh,
+            map = function()
+                if not groupIndex then
+                    return CDM.db.ungroupedBuffOverrides and CDM.db.ungroupedBuffOverrides[currentSpecID]
+                end
+                local groups = GetSpecGroups()
+                return groups and groups[groupIndex] and groups[groupIndex].spellOverrides
+            end,
+        }
         local isCustom = IsCustomBuffSpell(spellID)
 
         if isCustom then
@@ -1374,7 +1082,7 @@ local function CreateBuffGroupsPanel(page, editor)
                     },
                     isCustom and nil or { isStatic = gd.staticDisplay or false },
                     isCustom,
-                    { buildAppearance = BuildAppearance, buildThresholds = BuildThresholds }
+                    context
                 )
             end
         end
@@ -1394,7 +1102,7 @@ local function CreateBuffGroupsPanel(page, editor)
                 },
                 nil,
                 isCustom,
-                { buildAppearance = BuildAppearance, buildThresholds = BuildThresholds }
+                context
             )
         end
 
@@ -1681,43 +1389,42 @@ local function CreateBuffGroupsPanel(page, editor)
         customBuffPopup:Show()
     end
 
+    function editor.AddBuffGroup()
+        local specGroups = EnsureBuffGroups()
+        if not specGroups then return end
+
+        local newIndex = #specGroups + 1
+        local defs = CDM.defaults or {}
+        local sizeBuff = defs.sizeBuff or { w = 40, h = 36 }
+        specGroups[newIndex] = {
+            name = "BUFF" .. newIndex,
+            spells = {},
+            grow = "CENTER_H",
+            spacing = 1,
+            iconWidth = sizeBuff.w,
+            iconHeight = sizeBuff.h,
+            cooldownFontSize = defs.buffCooldownFontSize or 15,
+            cooldownColor = { r = 1, g = 1, b = 1 },
+            countFontSize = defs.countFontSize or 15,
+            countColor = { r = 1, g = 1, b = 1, a = 1 },
+            countPosition = "BOTTOMRIGHT",
+            countOffsetX = 0,
+            countOffsetY = 0,
+            anchorTarget = "screen",
+            anchorPoint = "CENTER",
+            anchorRelativeTo = "CENTER",
+            offsetX = 0,
+            offsetY = 0,
+        }
+        expandedGroups[newIndex] = true
+        selectedGroupIndex = newIndex
+        selectedSpellID = nil
+        SaveAndRefresh()
+        RefreshLeftPanelIfNeeded()
+        ShowGroupSettings(newIndex)
+    end
+
     do
-        local addGroupBtn = editor.addBuffGroup
-        addGroupBtn:SetScript("OnClick", function()
-            local specGroups = EnsureBuffGroups()
-            if not specGroups then return end
-
-            local newIndex = #specGroups + 1
-            local defs = CDM.defaults or {}
-            local sizeBuff = defs.sizeBuff or { w = 40, h = 36 }
-            specGroups[newIndex] = {
-                name = "BUFF" .. newIndex,
-                spells = {},
-                grow = "CENTER_H",
-                spacing = 1,
-                iconWidth = sizeBuff.w,
-                iconHeight = sizeBuff.h,
-                cooldownFontSize = defs.buffCooldownFontSize or 15,
-                cooldownColor = { r = 1, g = 1, b = 1 },
-                countFontSize = defs.countFontSize or 15,
-                countColor = { r = 1, g = 1, b = 1, a = 1 },
-                countPosition = "BOTTOMRIGHT",
-                countOffsetX = 0,
-                countOffsetY = 0,
-                anchorTarget = "screen",
-                anchorPoint = "CENTER",
-                anchorRelativeTo = "CENTER",
-                offsetX = 0,
-                offsetY = 0,
-            }
-            expandedGroups[newIndex] = true
-            selectedGroupIndex = newIndex
-            selectedSpellID = nil
-            SaveAndRefresh()
-            RefreshLeftPanelIfNeeded()
-            ShowGroupSettings(newIndex)
-        end)
-
         addCustomBuffButton:SetScript("OnClick", function(self)
             MenuUtil.CreateContextMenu(self, function(_, rootDescription)
                 rootDescription:CreateButton(L["Add Custom Buff"], function()
@@ -1854,7 +1561,7 @@ local function CreateBuffGroupsPanel(page, editor)
 
         local mergedList = BuildMergedUngroupedList()
 
-        local availableWidth = math.max(GRID_ICON_SIZE, page:GetWidth() - LEFT_INSET - 200 - GRID_FRAME_INSET * 2 - GRID_ICON_SIZE - iconGap)
+        local availableWidth = math.max(GRID_ICON_SIZE, page:GetWidth() - LEFT_INSET - 200 - GRID_FRAME_INSET * 2)
         local totalSlots = #mergedList + 1
         -- Pick the row count that gives the largest icons while the whole grid
         -- still fits one full-size row's height; fewer rows win ties.
@@ -1874,9 +1581,8 @@ local function CreateBuffGroupsPanel(page, editor)
         local totalRows = math.ceil(totalSlots / columns)
         local tooltipOverrideMap = BuildTooltipOverrideMap()
         local gridHeight = totalRows * (iconSize + iconGap) - iconGap + GRID_FRAME_INSET * 2
-        viewerSelector:SetSize(iconSize, iconSize)
-        local firstIconX = GRID_FRAME_INSET + iconSize + iconGap
-        iconGridFrame:SetSize((columns + 1) * (iconSize + iconGap) - iconGap + GRID_FRAME_INSET * 2, gridHeight)
+        local firstIconX = GRID_FRAME_INSET
+        iconGridFrame:SetSize(columns * (iconSize + iconGap) - iconGap + GRID_FRAME_INSET * 2, gridHeight)
         iconGridFrame:ClearAllPoints()
         iconGridFrame:SetPoint("TOPLEFT", iconGridLayoutAnchor, "TOPLEFT", 0,
             -math.floor((GRID_BAND_HEIGHT - gridHeight) / 2))
@@ -1959,6 +1665,7 @@ local function CreateBuffGroupsPanel(page, editor)
                         end
                         if frame.border then ApplyConfiguredBorderColor(frame.border) end
                         UpdateGridOverrideBorders()
+                        editor.QueueOverrideRefresh()
                         if selectedSpellID == spellID then
                             ShowSpellSettings(spellID, nil)
                         end
@@ -2376,6 +2083,7 @@ local function CreateBuffGroupsPanel(page, editor)
         BuildIconGrid()
         BuildLeftPanel()
     end
+    editor.QueueBuffList = QueueLeftPanelRefresh
 
     function editor.HasBuffSelection()
         return selectedGroupIndex or (selectedSpellID and selectedSpellGroupIndex)

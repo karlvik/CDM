@@ -484,6 +484,8 @@ local function RepositionBuffFrames(viewer)
     end
 
     SortAndPositionBuffFrames(tempRepositionBuff, buffContainer)
+    -- Active-state changes bypass RunReanchor, so move detached aura overlays here too.
+    if CDM.QueueAuraPositions then CDM.QueueAuraPositions() end
 end
 
 local repositionInProgress = {}
