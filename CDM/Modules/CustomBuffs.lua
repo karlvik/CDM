@@ -179,6 +179,7 @@ local function CreateCustomBuffIcon(spellID, config)
 
         local cooldown = CreateFrame("Cooldown", nil, frame, "CooldownFrameTemplate")
         cooldown:SetAllPoints()
+        cooldown:SetFrameLevel(frame:GetFrameLevel() + 4)
         cooldown:SetDrawEdge(false)
         cooldown:SetDrawSwipe(true)
         cooldown:SetSwipeColor(CDM_C.SWIPE_COLOR.r, CDM_C.SWIPE_COLOR.g, CDM_C.SWIPE_COLOR.b, CDM_C.SWIPE_COLOR.a)

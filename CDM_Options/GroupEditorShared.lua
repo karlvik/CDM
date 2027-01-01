@@ -5,6 +5,7 @@ local ns = Runtime._OptionsNS
 local CDM_C = Runtime and Runtime.CONST or {}
 local UI = ns.ConfigUI
 local L = Runtime.L
+local GetCursorPosition = GetCursorPosition
 
 ns.GroupEditorShared = ns.GroupEditorShared or {}
 local Shared = ns.GroupEditorShared
@@ -581,47 +582,21 @@ end
 local HEADER_SCROLL_LEFT_PAD = 54
 local GROUP_ROW_W = 226
 local HEADER_GROUP_H = 28
-local HEADER_DELETE_BTN_SIZE = 20
-local HEADER_PREVIEW_MAX = 5
-local HEADER_PREVIEW_SIZE = 16
-local HEADER_PREVIEW_GAP = 2
-local HEADER_CHEVRON_W = 24
--- Spell rows sit inside the card's 1px border so their selection fill can
--- span the full card width.
+local DELETE_BUTTON_WIDTH = 16
+local DELETE_BUTTON_INSET = 6
+local HEADER_CHEVRON_W = 18
+local HEADER_NAME_X = 6
+local HEADER_FADE_ALPHA = 0.18
+local GUIDE_X = 9
+local GROUP_ICON_INDENT = 16
 local SPELL_ROW_INSET = 1
 local SPELL_ROW_PAD = 8
 local SPELL_ROW_H = 32
 local SPELL_ICON_SIZE = 28
 
--- Same surface and border values as UI.CreateTextButton, so the group list
--- matches the rest of the options window.
-Shared.BUFF_SUFFIX = "  |cff00ffff" .. L["(B)"] .. "|r"
-local CARD_BORDER_COLOR = UI.OUTLINE
-local HEADER_BG_COLOR = { 0.05, 0.05, 0.055, 0.95 }
-local HEADER_BG_HOVER_COLOR = { 0.095, 0.095, 0.105, 0.95 }
-local BODY_BG_COLOR = { 0.03, 0.03, 0.035, 0.9 }
 local SELECTED_ROW_BG_COLOR = { 0.8, 0.8, 0.8, 0.13 }
 local DELETE_IDLE_COLOR = { 0.5, 0.5, 0.5, 1 }
 local DELETE_HOVER_COLOR = { 1, 0.267, 0.267, 1 }
-
-local function CreateEdges(frame, layer, sides, color)
-    local edges = {}
-    for _, side in ipairs(sides) do
-        local tex = frame:CreateTexture(nil, layer)
-        tex:SetColorTexture(unpack(color or CARD_BORDER_COLOR))
-        if side == "TOP" or side == "BOTTOM" then
-            tex:SetPoint(side .. "LEFT", 0, 0)
-            tex:SetPoint(side .. "RIGHT", 0, 0)
-            UI.SetPixelLine(tex)
-        else
-            tex:SetPoint("TOP" .. side, 0, 0)
-            tex:SetPoint("BOTTOM" .. side, 0, 0)
-            UI.SetPixelLine(tex, true)
-        end
-        edges[#edges + 1] = tex
-    end
-    return edges
-end
 
 local function CreateSelectionBackground(frame)
     local bg = frame:CreateTexture(nil, "BACKGROUND", nil, 1)
@@ -631,7 +606,7 @@ local function CreateSelectionBackground(frame)
     return bg
 end
 
-local function CreateHeaderChevron(frame)
+local function CreateHeaderChevron(frame, gold)
     local arrow = frame:CreateTexture(nil, "OVERLAY")
     arrow:SetTexture("Interface\\AddOns\\CDM\\Media\\Textures\\RightArrow")
     arrow:SetSize(12, 12)
@@ -645,7 +620,11 @@ local function CreateHeaderChevron(frame)
         end
     end
     function chevron.SetBrightness(value)
-        arrow:SetVertexColor(value, value, value, 1)
+        if gold then
+            arrow:SetVertexColor(value, value * 0.82, 0, 1)
+        else
+            arrow:SetVertexColor(value, value, value, 1)
+        end
     end
     return chevron
 end
@@ -657,6 +636,7 @@ Shared.SPELL_ICON_SIZE = SPELL_ICON_SIZE
 Shared.SPELL_ROW_PAD = SPELL_ROW_PAD
 Shared.GROUP_HEADER_H = HEADER_GROUP_H
 Shared.GROUP_GAP = 8
+Shared.CUSTOM_GROUP_GAP = 6
 Shared.SPELL_ROW_H = SPELL_ROW_H
 Shared.SPELL_ROW_INSET = SPELL_ROW_INSET
 
@@ -681,120 +661,181 @@ function Shared.StyleQuietDeleteButton(button, iconSize, tooltipText)
     return icon
 end
 
-function Shared.CreateExpandableHeader(parent, borderColor)
+-- Expansion is sparse (nil means open), so shift it explicitly alongside the dense group list.
+function Shared.MoveGroup(groups, expanded, from, to)
+    local step = from < to and 1 or -1
+    local state = expanded[from]
+    for i = from, to - step, step do expanded[i] = expanded[i + step] end
+    expanded[to] = state
+    table.insert(groups, to, table.remove(groups, from))
+    return function(index)
+        if index == from then return to end
+        if index and index >= math.min(from, to) and index <= math.max(from, to) then
+            return index - step
+        end
+        return index
+    end
+end
+
+function Shared.CreateGroupDrag(section, scroll, move)
+    local headers = {}
+    local line = section:CreateTexture(nil, "OVERLAY")
+    line:SetSize(GROUP_ROW_W, 2)
+    line:SetColorTexture(1, 0.82, 0)
+    line:Hide()
+    local source, target
+
+    local function Update(_, elapsed)
+        target = nil
+        line:Hide()
+        if not scroll:IsMouseOver() then return end
+        local _, y = GetCursorPosition()
+        y = y / section:GetEffectiveScale()
+        if elapsed then
+            local direction = y > scroll:GetTop() - 20 and -1 or y < scroll:GetBottom() + 20 and 1 or 0
+            if direction ~= 0 then
+                local offset = scroll:GetVerticalScroll() + direction * elapsed * 300
+                scroll:SetVerticalScroll(math.max(0, math.min(scroll:GetVerticalScrollRange(), offset)))
+            end
+        end
+        if y > section:GetTop() or y < section:GetBottom() then return end
+        local slot = 1
+        for i, row in ipairs(headers) do
+            if y > (row:GetTop() + row:GetBottom()) / 2 then break end
+            slot = i + 1
+        end
+        target = slot > source and slot - 1 or slot
+        if target == source then return end
+        line:ClearAllPoints()
+        if headers[slot] then
+            line:SetPoint("TOPLEFT", headers[slot], "TOPLEFT", 0, slot == 1 and 0 or 5)
+        else
+            line:SetPoint("BOTTOMLEFT", section, "BOTTOMLEFT", HEADER_SCROLL_LEFT_PAD, 3)
+        end
+        line:Show()
+    end
+
+    local function Cancel(button)
+        button:SetScript("OnUpdate", nil)
+        button:GetParent():SetAlpha(1)
+        source, target = nil, nil
+        line:Hide()
+    end
+
+    return function(header, index)
+        if index == 1 then table.wipe(headers) end
+        headers[index] = header.row
+        local button = header.selectBtn
+        button:SetScript("OnDragStart", function()
+            source = index
+            header.row:SetAlpha(0.5)
+            button:SetScript("OnUpdate", Update)
+        end)
+        button:SetScript("OnDragStop", function()
+            if source ~= index then return end
+            Update(button)
+            local to = target
+            Cancel(button)
+            if to and to ~= index then move(index, to) end
+        end)
+        button:SetScript("OnHide", function()
+            if source == index then Cancel(button) end
+        end)
+    end
+end
+
+local function CreateGroupLine(parent, vertical, alpha, startAlpha)
+    local line = parent:CreateTexture(nil, "ARTWORK")
+    UI.SetPixelLine(line, vertical)
+    local r, g, b = 0.35, 0.35, 0.38
+    if startAlpha then
+        line:SetColorTexture(1, 1, 1, 1)
+        line:SetGradient(vertical and "VERTICAL" or "HORIZONTAL", CreateColor(r, g, b, startAlpha), CreateColor(r, g, b, alpha))
+    else
+        line:SetColorTexture(r, g, b, alpha)
+    end
+    return line
+end
+
+function Shared.CreateExpandableHeader(parent)
     local row = CreateFrame("Frame", nil, parent)
     row:SetSize(GROUP_ROW_W, HEADER_GROUP_H)
+    local fade = row:CreateTexture(nil, "BACKGROUND")
+    fade:SetPoint("TOPLEFT", row, "TOPLEFT", -HEADER_CHEVRON_W / 2, -2)
+    fade:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", 0, 2)
+    fade:SetTexture([[Interface\AddOns\CDM\Media\Textures\SidebarSelectionGradient.tga]])
+    -- Map the texture's opaque top edge to the right of the header.
+    fade:SetTexCoord(0, 1, 1, 1, 0, 0, 1, 0)
+    fade:SetAlpha(HEADER_FADE_ALPHA)
 
-    -- `bg` spans the whole header; the rename box anchors its left edge to it.
-    local bg = row:CreateTexture(nil, "BACKGROUND")
-    bg:SetAllPoints()
-    bg:SetColorTexture(unpack(HEADER_BG_COLOR))
-    CreateEdges(row, "BORDER", { "TOP", "BOTTOM", "LEFT", "RIGHT" }, borderColor)
-    local selectedBg = CreateSelectionBackground(row)
+    local right = CreateGroupLine(row, true, 0.75)
+    right:SetPoint("TOPRIGHT", fade, "TOPRIGHT")
+    right:SetPoint("BOTTOMRIGHT", fade, "BOTTOMRIGHT")
+    for _, edge in ipairs({ "TOP", "BOTTOM" }) do
+        local line = CreateGroupLine(row, false, 0.75, 0)
+        line:SetPoint(edge .. "LEFT", fade, edge .. "LEFT")
+        line:SetPoint(edge .. "RIGHT", right, edge .. "LEFT")
+    end
 
     local nameText = row:CreateFontString(nil, "OVERLAY", "CDM_Font14")
     nameText:SetJustifyH("LEFT")
     nameText:SetWordWrap(false)
 
     local expandBtn = CreateFrame("Button", nil, row)
-    expandBtn:SetPoint("TOPRIGHT", 0, 0)
-    expandBtn:SetPoint("BOTTOMRIGHT", 0, 0)
+    expandBtn:SetPoint("TOPRIGHT", row, "TOPLEFT")
+    expandBtn:SetPoint("BOTTOMRIGHT", row, "BOTTOMLEFT")
     expandBtn:SetWidth(HEADER_CHEVRON_W)
-    expandBtn:SetFrameLevel(row:GetFrameLevel() + 1)
-    local chevron = CreateHeaderChevron(expandBtn)
-
-    local selectBtn = CreateFrame("Button", nil, row)
-    selectBtn:SetPoint("TOPLEFT", 0, 0)
-    selectBtn:SetPoint("BOTTOMRIGHT", expandBtn, "BOTTOMLEFT", 0, 0)
-    selectBtn:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    local chevron = CreateHeaderChevron(expandBtn, true)
+    chevron.SetBrightness(1)
 
     local deleteBtn = CreateFrame("Button", nil, row)
-    deleteBtn:SetSize(HEADER_DELETE_BTN_SIZE, HEADER_DELETE_BTN_SIZE)
-    deleteBtn:SetPoint("RIGHT", expandBtn, "LEFT", 0, 0)
-    deleteBtn:SetFrameLevel(row:GetFrameLevel() + 2)
-    Shared.StyleQuietDeleteButton(deleteBtn, 18, L["Delete Group"])
+    deleteBtn:SetPoint("TOPRIGHT", -SPELL_ROW_INSET - DELETE_BUTTON_INSET, 0)
+    deleteBtn:SetPoint("BOTTOMRIGHT", -SPELL_ROW_INSET - DELETE_BUTTON_INSET, 0)
+    deleteBtn:SetWidth(DELETE_BUTTON_WIDTH)
+    Shared.StyleQuietDeleteButton(deleteBtn, 20, L["Delete Group"])
 
-    local function UpdateHover()
-        local hovered = row:IsMouseOver()
-        bg:SetColorTexture(unpack(hovered and HEADER_BG_HOVER_COLOR or HEADER_BG_COLOR))
-        chevron.SetBrightness(hovered and 1 or 0.75)
-    end
-    for _, child in ipairs({ selectBtn, expandBtn, deleteBtn }) do
-        child:HookScript("OnEnter", UpdateHover)
-        child:HookScript("OnLeave", UpdateHover)
-    end
-    row:HookScript("OnShow", UpdateHover)
-    chevron.SetBrightness(0.75)
+    local selectBtn = CreateFrame("Button", nil, row)
+    selectBtn:SetPoint("TOPLEFT")
+    selectBtn:SetPoint("BOTTOMRIGHT", deleteBtn, "BOTTOMLEFT")
+    selectBtn:RegisterForClicks("LeftButtonUp")
+    selectBtn:RegisterForDrag("LeftButton")
 
-    local previews = {}
-    for i = 1, HEADER_PREVIEW_MAX do
-        local tex = row:CreateTexture(nil, "ARTWORK")
-        tex:SetSize(HEADER_PREVIEW_SIZE, HEADER_PREVIEW_SIZE)
-        if i == 1 then
-            tex:SetPoint("RIGHT", deleteBtn, "LEFT", -4, 0)
-        else
-            tex:SetPoint("RIGHT", previews[i - 1], "LEFT", -HEADER_PREVIEW_GAP, 0)
-        end
-        tex:Hide()
-        previews[i] = tex
-    end
+    local badge = row:CreateFontString(nil, "OVERLAY", "CDM_Font12")
+    badge:SetText(L["BUFF"])
+    badge:SetTextColor(0, 1, 1)
+    badge:SetPoint("RIGHT", deleteBtn, "LEFT", -5, 0)
+
+    UI.SetTextWhite(nameText)
+    selectBtn:SetScript("OnEnter", function() fade:SetAlpha(0.24) end)
+    selectBtn:SetScript("OnLeave", function() fade:SetAlpha(HEADER_FADE_ALPHA) end)
 
     return {
         row = row,
-        bgLeft = bg,
+        badge = badge,
         nameText = nameText,
         deleteBtn = deleteBtn,
         selectBtn = selectBtn,
         expandBtn = expandBtn,
         chevron = chevron,
-        previews = previews,
-        selectedBg = selectedBg,
     }
 end
 
--- previewTextures is only drawn while collapsed, so a closed group can still be
--- recognised by its first few icons.
-function Shared.ConfigureExpandableHeader(header, yOff, isExpanded, displayName, isSelected, previewTextures)
-    if not header then return end
-
-    header.row:SetSize(GROUP_ROW_W, HEADER_GROUP_H)
+function Shared.ConfigureExpandableHeader(header, yOff, isExpanded, displayName, isBuff)
     header.row:ClearAllPoints()
     header.row:SetPoint("TOPLEFT", HEADER_SCROLL_LEFT_PAD, yOff)
     header.chevron.SetExpanded(isExpanded)
+    header.badge:SetShown(isBuff)
 
-    local shownPreviews = 0
-    for i, tex in ipairs(header.previews) do
-        local texture = not isExpanded and previewTextures and previewTextures[i]
-        if texture then
-            tex:SetTexture(texture)
-            CDM_C.ApplyIconTexCoord(tex, CDM_C.GetEffectiveZoomAmount())
-            tex:Show()
-            shownPreviews = i
-        else
-            tex:SetTexture(nil)
-            tex:Hide()
-        end
-    end
-
-    header.nameText:ClearAllPoints()
-    header.nameText:SetPoint("LEFT", header.bgLeft, "LEFT", 10, 0)
-    local rightAnchor = shownPreviews > 0 and header.previews[shownPreviews] or header.deleteBtn
-    header.nameText:SetPoint("RIGHT", rightAnchor, "LEFT", -6, 0)
-    header.nameText:Show()
-    header.nameText:SetText(displayName)
-    if isSelected then
-        UI.SetTextWhite(header.nameText)
-    else
-        UI.SetTextMuted(header.nameText)
-    end
-
-    header.selectedBg:SetShown(isSelected and true or false)
-    header.deleteBtn:Show()
-    header.selectBtn:Show()
-    header.expandBtn:Show()
+    local right = isBuff and header.badge or header.deleteBtn
+    local name = header.nameText
+    name:ClearAllPoints()
+    name:SetPoint("LEFT", HEADER_NAME_X, 0)
+    name:SetPoint("RIGHT", right, "LEFT", -6, 0)
+    name:SetText(displayName)
 end
 
 function Shared.SetSpellRowSelected(widget, isSelected)
+    widget.updateHover()
     widget.selectedBg:SetShown(isSelected and true or false)
 end
 
@@ -835,10 +876,9 @@ function Shared.SetupRenameEditBox(headerRow, bgLeft, rightAnchor, nameText, cur
     return editBox
 end
 
-function Shared.BuildGroupContextMenu(rootDescription, labels, onRename, onDuplicate, onCopyToSpec)
-    rootDescription:CreateButton(labels.rename, onRename)
-    rootDescription:CreateButton(labels.duplicate, onDuplicate)
-    local copyMenu = rootDescription:CreateButton(labels.copyTo)
+function Shared.AddGroupCopyActions(rootDescription, onDuplicate, onCopyToSpec)
+    rootDescription:CreateButton(L["Duplicate"], onDuplicate)
+    local copyMenu = rootDescription:CreateButton(L["Copy to"])
     for _, classInfo in ipairs(CLASS_LIST) do
         local color = RAID_CLASS_COLORS[classInfo.classTag]
         local coloredName = color and color:WrapTextInColorCode(classInfo.className) or classInfo.className
@@ -1078,9 +1118,12 @@ function Shared.CreateSpellEditor(rc, y, icon, cfg)
     local panel = {}
     local id, spec, buff = cfg.id, cfg.spec, cfg.buff
     local labels = {}
-    local timer = icon:CreateFontString(nil, "OVERLAY")
+    local textHost = CreateFrame("Frame", nil, icon)
+    textHost:SetAllPoints()
+    textHost:SetFrameLevel((icon.border or icon):GetFrameLevel() + 1)
+    local timer = textHost:CreateFontString(nil, "OVERLAY")
     timer:SetPoint("CENTER")
-    local count = icon:CreateFontString(nil, "OVERLAY")
+    local count = textHost:CreateFontString(nil, "OVERLAY")
     local font = CDM_C.GetBaseFontPath() or _G["CDM_Font14"]:GetFont()
     local outline = CDM_C.ResolveOutlineFlags(Runtime.db.textFontOutline or "OUTLINE")
     local function Sample(fs, value, size, color)
@@ -1611,11 +1654,10 @@ function Shared.CreateGroupEditorPools(parent, config)
     local iconSize = SPELL_ICON_SIZE
     local rowHeight = SPELL_ROW_H
     local highlightAlpha = config and config.highlightAlpha or 0.2
-    local borderColor = config and config.borderColor
     local resetBorder = config and config.resetBorder
 
     local headerPool = Shared.CreateWidgetPool(function(p)
-        local header = Shared.CreateExpandableHeader(p, borderColor)
+        local header = Shared.CreateExpandableHeader(p)
         header.root = header.row
         return header
     end, function(header)
@@ -1628,11 +1670,9 @@ function Shared.CreateGroupEditorPools(parent, config)
     local groupContainerPool = Shared.CreateWidgetPool(function(p)
         local gc = CreateFrame("Frame", nil, p)
         gc:SetSize(GROUP_ROW_W, 10)
-        local bg = gc:CreateTexture(nil, "BACKGROUND")
-        bg:SetAllPoints()
-        bg:SetColorTexture(unpack(BODY_BG_COLOR))
-        -- No top edge: the header's bottom border closes the card.
-        CreateEdges(gc, "BORDER", { "BOTTOM", "LEFT", "RIGHT" }, borderColor)
+        local guide = CreateGroupLine(gc, true, 0.4, 0)
+        guide:SetPoint("TOPRIGHT", gc, "TOPLEFT", GUIDE_X, 0)
+        guide:SetPoint("BOTTOMRIGHT", gc, "BOTTOMLEFT", GUIDE_X, 4 + (rowHeight - iconSize) / 2)
         local hl = CreateFrame("Frame", nil, gc, "BackdropTemplate")
         hl:SetAllPoints()
         hl:SetBackdrop({ edgeFile = "Interface\\Buttons\\WHITE8x8", edgeSize = 1 })
@@ -1640,7 +1680,7 @@ function Shared.CreateGroupEditorPools(parent, config)
         hl:SetFrameLevel(gc:GetFrameLevel() + 3)
         hl:Hide()
         gc.highlight = hl
-        return { root = gc, highlight = hl }
+        return { root = gc, highlight = hl, guide = guide }
     end, function(widget)
         widget.highlight:Hide()
     end)
@@ -1649,7 +1689,7 @@ function Shared.CreateGroupEditorPools(parent, config)
         local f = CreateFrame("Frame", nil, p)
         f:SetSize(GROUP_ROW_W, rowHeight)
         local t = f:CreateFontString(nil, "OVERLAY", "CDM_Font14")
-        t:SetPoint("LEFT", SPELL_ROW_INSET + SPELL_ROW_PAD, 0)
+        t:SetPoint("LEFT", SPELL_ROW_INSET + GROUP_ICON_INDENT, 0)
         return { root = f, text = t }
     end, function(widget)
         widget.text:SetText("")
@@ -1667,7 +1707,7 @@ function Shared.CreateGroupEditorPools(parent, config)
 
         local iconContainer = CreateFrame("Frame", nil, row)
         iconContainer:SetSize(iconSize, iconSize)
-        iconContainer:SetPoint("LEFT", SPELL_ROW_PAD, 0)
+        iconContainer:SetPoint("LEFT", GROUP_ICON_INDENT, 0)
         local iconTex = iconContainer:CreateTexture(nil, "ARTWORK")
         iconTex:SetAllPoints()
         CDM_C.ApplyIconTexCoord(iconTex, CDM_C.GetEffectiveZoomAmount())
@@ -1680,14 +1720,16 @@ function Shared.CreateGroupEditorPools(parent, config)
         end
 
         local removeBtn = CreateFrame("Button", nil, row)
-        removeBtn:SetSize(16, 16)
-        removeBtn:SetPoint("RIGHT", -6, 0)
+        removeBtn:SetSize(DELETE_BUTTON_WIDTH, 16)
+        removeBtn:SetPoint("RIGHT", -DELETE_BUTTON_INSET, 0)
         removeBtn:SetFrameLevel(row:GetFrameLevel() + 2)
         local removeBtnIcon = Shared.StyleQuietDeleteButton(removeBtn, 20, L["Remove from group"])
 
-        local nameText = row:CreateFontString(nil, "OVERLAY", "CDM_Font12")
+        local nameText = row:CreateFontString(nil, "OVERLAY", "CDM_Font14")
         nameText:SetJustifyH("LEFT")
         nameText:SetWordWrap(false)
+
+        UI.SetTextWhite(nameText)
 
         local clickBtn = CreateFrame("Button", nil, row)
         clickBtn:SetAllPoints()
@@ -1695,8 +1737,19 @@ function Shared.CreateGroupEditorPools(parent, config)
         clickBtn:RegisterForDrag("LeftButton")
 
         local function UpdateHover()
-            hoverBg:SetShown(row:IsMouseOver())
+            local hovered = row:IsVisible() and row:IsMouseOver()
+            hoverBg:SetShown(hovered)
+            removeBtnIcon:SetShown(hovered)
         end
+        clickBtn:SetScript("OnEnter", function(self)
+            if not nameText:IsTruncated() then return end
+            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+            GameTooltip:SetText(nameText:GetText())
+            GameTooltip:Show()
+        end)
+        clickBtn:SetScript("OnLeave", function(self)
+            if GameTooltip:IsOwned(self) then GameTooltip:Hide() end
+        end)
         for _, child in ipairs({ clickBtn, removeBtn }) do
             child:HookScript("OnEnter", UpdateHover)
             child:HookScript("OnLeave", UpdateHover)
@@ -1709,11 +1762,13 @@ function Shared.CreateGroupEditorPools(parent, config)
             iconContainer = iconContainer,
             iconTex = iconTex,
             removeBtn = removeBtn,
-            removeBtnIcon = removeBtnIcon,
+            updateHover = UpdateHover,
             nameText = nameText,
             clickBtn = clickBtn,
         }
     end, function(widget)
+        if GameTooltip:IsOwned(widget.clickBtn) then GameTooltip:Hide() end
+        if GameTooltip:IsOwned(widget.removeBtn) then GameTooltip:Hide() end
         Shared.SetSpellRowSelected(widget, false)
         widget.removeBtn:Hide()
         widget.removeBtn:SetScript("OnClick", nil)

@@ -134,6 +134,7 @@ local function CreateLayoutTab(page)
         section:SetSize(width, 1)
         return section
     end
+    editor.scroll = scroll
     editor.groups = Section()
     editor.buffGroups = Section()
     editor.groups:SetPoint("TOPLEFT")
@@ -175,8 +176,21 @@ local function CreateLayoutTab(page)
                 end
             end)
         end
+        root:CreateButton(L["Expand All"], function()
+            editor.ExpandCooldownGroups(true)
+            editor.ExpandBuffGroups(true)
+        end)
+        root:CreateButton(L["Collapse All"], function()
+            editor.ExpandCooldownGroups(false)
+            editor.ExpandBuffGroups(false)
+        end)
         root:CreateButton(L["+ Group"], editor.AddGroup)
         root:CreateButton(L["+ Buff group"], editor.AddBuffGroup)
+        if editor.buffPanel then
+            editor.AddBuffCopyActions(root)
+        else
+            editor.AddCooldownCopyActions(root)
+        end
     end)
     editor.SetViewer(false)
 end

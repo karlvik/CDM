@@ -1062,6 +1062,9 @@ function CDM:ApplyStyle(frame, vName, forceUpdate)
         if frame.Cooldown then
             frame.Cooldown:ClearAllPoints()
             frame.Cooldown:SetAllPoints(frame)
+            -- The countdown belongs to the cooldown widget. Keep it above the
+            -- nested border (+3) and below the proc glow (+5) and counts (+7).
+            frame.Cooldown:SetFrameLevel(frame:GetFrameLevel() + 4)
 
             frame.Cooldown:SetCountdownFont(isBuff and "CDM_CDFont_Buff" or "CDM_CDFont")
         end

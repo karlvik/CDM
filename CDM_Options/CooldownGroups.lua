@@ -125,7 +125,7 @@ local SCROLL_LEFT_PAD = Shared.SCROLL_LEFT_PAD
 local ICON_SIZE = 30
 local ROW_HEIGHT = Shared.SPELL_ROW_H
 local GROUP_HEADER_H = Shared.GROUP_HEADER_H
-local GROUP_GAP = Shared.GROUP_GAP
+local GROUP_GAP = Shared.CUSTOM_GROUP_GAP
 local GRID_ICON_SIZE = 40
 local GRID_ICON_GAP = 2
 local GRID_FRAME_INSET = 6
@@ -1760,12 +1760,10 @@ local function CreateCooldownGroupsPanel(subPage, editor)
             or (customItemID and customItemName)
             or nativeItemName
             or C_Spell.GetSpellName(displayID) or L["Unknown"]
-        widget.nameText:SetText(isPromotedBuff and (spellName .. Shared.BUFF_SUFFIX) or spellName)
+        widget.nameText:SetText(spellName)
+        UI.SetBuffBadge(widget.iconContainer, isPromotedBuff)
         local isSelected = selectedSpellID == spellID and selectedSpellGroupIndex == sourceGroup
         Shared.SetSpellRowSelected(widget, isSelected)
-        if isSelected then UI.SetTextWhite(widget.nameText)
-        elseif isActive == false then UI.SetTextMuted(widget.nameText)
-        else UI.SetTextSubtle(widget.nameText) end
 
         widget.clickBtn:SetScript("OnClick", function()
             selectedSpellID = spellID
@@ -1932,6 +1930,51 @@ local function CreateCooldownGroupsPanel(subPage, editor)
 
     end
 
+    function editor.AddCooldownCopyActions(root)
+        local groups = GetSpecGroups()
+        local groupData = groups and groups[selectedGroupIndex]
+        if not groupData then return end
+        Shared.AddGroupCopyActions(root,
+            function()
+                local specGroups = EnsureGroups()
+                if not specGroups then return end
+                local newIdx = DuplicateGroup(groupData, specGroups)
+                expandedGroups[newIdx] = true
+                selectedGroupIndex = newIdx
+                selectedSpellID = nil
+                if currentSpecID == playerSpecID then SaveAndRefresh() end
+                ShowGroupSettings(newIdx)
+                RefreshLeftPanelIfNeeded()
+            end,
+            function(specID)
+                CopyGroupSettingsToSpec(groupData, specID)
+                if specID == currentSpecID then RefreshLeftPanelIfNeeded() end
+                if specID == playerSpecID then SaveAndRefresh() end
+            end
+        )
+    end
+
+    function editor.ExpandCooldownGroups(open)
+        for i in ipairs(GetSpecGroups() or {}) do expandedGroups[i] = open end
+        RefreshLeftPanelIfNeeded()
+    end
+
+    local bindGroupDrag = Shared.CreateGroupDrag(leftChild, editor.scroll, function(from, to)
+        local groups = GetSpecGroups()
+        if not groups or not groups[from] or not groups[to] then return end
+        local remap = Shared.MoveGroup(groups, expandedGroups, from, to)
+        selectedGroupIndex = remap(selectedGroupIndex)
+        selectedSpellGroupIndex = remap(selectedSpellGroupIndex)
+        renameLastClickGroup = nil
+        SaveAndRefresh()
+        RefreshLeftPanelIfNeeded()
+        if selectedGroupIndex then
+            ShowGroupSettings(selectedGroupIndex)
+        elseif selectedSpellID and selectedSpellGroupIndex then
+            ShowSpellSettings(selectedSpellID, selectedSpellGroupIndex)
+        end
+    end)
+
     local function BuildGroupsPanel()
         if renameActiveGroupIndex and renameActiveEditBox then
             local newName = renameActiveEditBox:GetText()
@@ -1971,22 +2014,13 @@ local function CreateCooldownGroupsPanel(subPage, editor)
                 local isExpanded = expandedGroups[groupIndex] ~= false
                 local displayName = groupData.name or ("Group " .. groupIndex)
 
-                local groupSpells = groupData.spells
-                local previewTextures
-                if not isExpanded and groupSpells then
-                    previewTextures = {}
-                    for i = 1, math.min(#groupSpells, 5) do
-                        previewTextures[i] = GetGroupSpellTexture(groupSpells[i]) or 134400
-                    end
-                end
-
                 local h = headerPool:Acquire(lc)
-                Shared.ConfigureExpandableHeader(h, yOff, isExpanded, displayName, selectedGroupIndex == groupIndex,
-                    previewTextures)
+                Shared.ConfigureExpandableHeader(h, yOff, isExpanded, displayName, false)
+                bindGroupDrag(h, groupIndex)
 
                 if renameActiveGroupIndex == groupIndex then
                     renameActiveEditBox = Shared.SetupRenameEditBox(
-                        h.row, h.bgLeft, h.deleteBtn, h.nameText,
+                        h.row, h.selectBtn, h.deleteBtn, h.nameText,
                         displayName,
                         function(newName)
                             groupData.name = newName
@@ -2003,22 +2037,21 @@ local function CreateCooldownGroupsPanel(subPage, editor)
                     )
                 end
 
-                h.deleteBtn:SetScript("OnClick", function()
+                local function DeleteGroup()
                     local function DoDelete()
                         local specGroups = EnsureGroups()
-                        if specGroups then
-                            local gd = specGroups[groupIndex]
-                            if gd and gd.spells and gd.spellOverrides then
-                                local specOv = EnsureUngroupedOverrides()
-                                if specOv then
-                                    for _, sid in ipairs(gd.spells) do
-                                        local ovData = ExtractMergedOverrideEntry(gd.spellOverrides, sid)
-                                        if ovData then StoreMergedOverrideEntry(specOv, sid, ovData) end
-                                    end
+                        if not specGroups or specGroups[groupIndex] ~= groupData then return end
+                        local gd = specGroups[groupIndex]
+                        if gd and gd.spells and gd.spellOverrides then
+                            local specOv = EnsureUngroupedOverrides()
+                            if specOv then
+                                for _, sid in ipairs(gd.spells) do
+                                    local ovData = ExtractMergedOverrideEntry(gd.spellOverrides, sid)
+                                    if ovData then StoreMergedOverrideEntry(specOv, sid, ovData) end
                                 end
                             end
-                            table.remove(specGroups, groupIndex)
                         end
+                        table.remove(specGroups, groupIndex)
                         if selectedGroupIndex == groupIndex then
                             selectedGroupIndex = nil
                             selectedSpellID = nil
@@ -2058,38 +2091,9 @@ local function CreateCooldownGroupsPanel(subPage, editor)
                     else
                         DoDelete()
                     end
-                end)
+                end
 
-                h.selectBtn:SetScript("OnClick", function(_, button)
-                    if button == "RightButton" then
-                        MenuUtil.CreateContextMenu(h.selectBtn, function(_, rootDescription)
-                            Shared.BuildGroupContextMenu(rootDescription,
-                                { rename = L["Rename"], duplicate = L["Duplicate"], copyTo = L["Copy to"] },
-                                function()
-                                    renameActiveGroupIndex = groupIndex
-                                    RefreshLeftPanelIfNeeded()
-                                end,
-                                function()
-                                    local specGroups = EnsureGroups()
-                                    if not specGroups then return end
-                                    local newIdx = DuplicateGroup(groupData, specGroups)
-                                    expandedGroups[newIdx] = true
-                                    selectedGroupIndex = newIdx
-                                    selectedSpellID = nil
-                                    if currentSpecID == playerSpecID then SaveAndRefresh() end
-                                    ShowGroupSettings(newIdx)
-                                    RefreshLeftPanelIfNeeded()
-                                end,
-                                function(specID)
-                                    CopyGroupSettingsToSpec(groupData, specID)
-                                    if specID == currentSpecID then RefreshLeftPanelIfNeeded() end
-                                    if specID == playerSpecID then SaveAndRefresh() end
-                                end
-                            )
-                        end)
-                        return
-                    end
-
+                local function SelectGroup()
                     local now = GetTime()
                     if renameLastClickGroup == groupIndex and (now - renameLastClickTime) < 0.4 then
                         renameActiveGroupIndex = groupIndex
@@ -2104,7 +2108,10 @@ local function CreateCooldownGroupsPanel(subPage, editor)
                     selectedSpellID = nil
                     ShowGroupSettings(groupIndex)
                     RefreshLeftPanelIfNeeded()
-                end)
+                end
+
+                h.deleteBtn:SetScript("OnClick", DeleteGroup)
+                h.selectBtn:SetScript("OnClick", SelectGroup)
 
                 h.expandBtn:SetScript("OnClick", function()
                     expandedGroups[groupIndex] = not isExpanded
@@ -2126,6 +2133,7 @@ local function CreateCooldownGroupsPanel(subPage, editor)
                     groupContainer:ClearAllPoints()
                     groupContainer:SetPoint("TOPLEFT", SCROLL_LEFT_PAD, yOff)
                     local spells = groupData.spells
+                    groupContainerWidget.guide:SetShown(spells ~= nil and #spells > 0)
                     local targetLabel = string.format(L["Move to %s"], groupData.name or L["Group"])
                     RegisterDropTarget(groupContainer, groupIndex, {
                         label = targetLabel,
