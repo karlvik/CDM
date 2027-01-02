@@ -10,7 +10,7 @@ local GetTime = GetTime
 local math_floor = math.floor
 local math_max = math.max
 local math_min = math.min
-local GetSpellCooldown = C_Spell.GetSpellCooldown
+local Charge = CDM.ChargeBars
 local issecretvalue = issecretvalue
 local UnitPower = UnitPower
 local UnitPowerMax = UnitPowerMax
@@ -634,20 +634,6 @@ local function GetMageChargeState(barKey)
     return state, def
 end
 
--- Spell charges lack the quantity tag required by 12.2 status bars.
--- During recharge, one is a lower bound for spells with more than two charges.
-local function GetReadyCharges(info, spellID, max)
-    local current = info.currentCharges
-    if not issecretvalue(current) then return current or 0 end
-    if not CDM.is122 then return current end
-    if issecretvalue(info.isActive) then return 0 end
-    if not info.isActive then return max end
-    local cd = GetSpellCooldown(spellID)
-    if cd and not issecretvalue(cd.isActive) and cd.isActive
-        and not issecretvalue(cd.isOnGCD) and not cd.isOnGCD then return 0 end
-    return 1
-end
-
 local function SeedMageChargeMax(barKey)
     local state, def = GetMageChargeState(barKey)
     if not state then return 0 end
@@ -794,21 +780,7 @@ local function LayoutMageChargeBar(bar, max, barKey)
 
     local segmentWidth = width / max
 
-    -- Match whatever statusbar texture the bar itself resolved to, so the
-    -- recharge segment honours the user's texture choice.
-    local texturePath = fillTexture.GetTexture and fillTexture:GetTexture()
-    recharge:SetStatusBarTexture(texturePath or CDM_C.TEX_WHITE8X8)
-    local rechargeTexture = recharge:GetStatusBarTexture()
-    if rechargeTexture then
-        rechargeTexture:SetHorizTile(false)
-        rechargeTexture:SetVertTile(false)
-    end
-
-    -- Anchoring to the fill texture (not the bar) is what makes the recharge
-    -- segment slide along with the charge count.
-    recharge:ClearAllPoints()
-    recharge:SetPoint("LEFT", fillTexture, "RIGHT", 0, 0)
-    recharge:SetSize(segmentWidth, height)
+    Charge.Anchor(recharge, fillTexture, segmentWidth, height)
 
     -- Re-assert after the segment is repositioned so the countdown stays
     -- centred on it rather than on a stale rect.
@@ -876,54 +848,7 @@ local function LayoutSpacedMageChargeBar(bar, texturePath, bgTexturePath, bgColo
     bar._mageLayoutMax = nil
     local max = SeedMageChargeMax(bar.barKey)
     bar.activePipCount = max
-    bar.pips = bar.pips or {}
-    if max < 1 then
-        for _, pip in ipairs(bar.pips) do pip:Hide() end
-        return
-    end
-
-    local width, height = bar:GetWidth(), bar:GetHeight()
-    local pixel = Pixel.GetSize()
-    local gap = math_max(0, Snap(bar.pipSpacing))
-    if max > 1 then gap = math_min(gap, math_max(0, (width - max * pixel) / (max - 1))) end
-    local segmentWidth = (width - gap * (max - 1)) / max
-    for i = 1, max do
-        local pip = bar.pips[i]
-        if not pip then
-            pip = CreateFrame("Frame", nil, bar)
-            local clip = CreateFrame("Frame", nil, pip)
-            clip:SetAllPoints(pip)
-            clip:SetClipsChildren(true)
-            local display = CreateFrame("StatusBar", nil, clip)
-            display.barKey = bar.barKey
-            display.bg = display:CreateTexture(nil, "BACKGROUND")
-            display.bg:SetAllPoints(display)
-            pip.chargeDisplay = display
-            bar.pips[i] = pip
-        end
-        pip:ClearAllPoints()
-        pip:SetPoint("TOPLEFT", bar, "TOPLEFT", (i - 1) * (segmentWidth + gap), 0)
-        pip:SetSize(segmentWidth, height)
-        local display = pip.chargeDisplay
-        -- Each viewport shows one section of the same engine-driven charge bar;
-        -- neither charge counts nor recharge durations need to be inspected.
-        display:ClearAllPoints()
-        display:SetPoint("TOPLEFT", pip, "TOPLEFT", -(i - 1) * segmentWidth, 0)
-        display:SetSize(segmentWidth * max, height)
-        display:SetStatusBarTexture(texturePath)
-        local displayTexture = display:GetStatusBarTexture()
-        displayTexture:SetHorizTile(false)
-        displayTexture:SetVertTile(false)
-        Pixel.DisableTextureSnap(displayTexture)
-        display.bg:SetTexture(bgTexturePath)
-        display.bg:SetHorizTile(false)
-        display.bg:SetVertTile(false)
-        Pixel.DisableTextureSnap(display.bg)
-        display.bg:SetVertexColor(bgColor.r, bgColor.g, bgColor.b, bgColor.a)
-        display._mageLayoutMax = nil
-        pip:Show()
-    end
-    for i = max + 1, #bar.pips do bar.pips[i]:Hide() end
+    Charge.LayoutPips(bar, max, bar.pipSpacing, texturePath, bgTexturePath, bgColor)
 end
 
 local function UpdateMageChargeBar(bar, barKey)
@@ -978,7 +903,7 @@ local function UpdateMageChargeBar(bar, barKey)
 
     -- 12.2 permits secret quantities, but not untagged charge counts.
     bar:SetMinMaxValues(0, max)
-    bar:SetValue(GetReadyCharges(chargeInfo, def.spellID, max))
+    bar:SetValue(Charge.Ready(chargeInfo, def.spellID, max))
 
     recharge._cdmMageSpellID = def.spellID
     recharge._cdmTimerHolder = bar.mageTimerHolder
@@ -991,17 +916,7 @@ local function UpdateMageChargeBar(bar, barKey)
     local wantsText = isRecharging and style and style.enabled
 
     local duration = isRecharging and C_Spell.GetSpellChargeDuration(def.spellID)
-    if duration then
-        recharge:SetTimerDuration(
-            duration,
-            Enum.StatusBarInterpolation.Immediate,
-            Enum.StatusBarTimerDirection.ElapsedTime
-        )
-        recharge:Show()
-    else
-        recharge:SetValue(0)
-        recharge:Hide()
-    end
+    Charge.SetDuration(recharge, duration)
 
     if wantsText and duration then
         ApplyMageChargeTimerFont(recharge, barKey)

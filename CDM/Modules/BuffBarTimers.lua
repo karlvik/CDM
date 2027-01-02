@@ -29,7 +29,7 @@ local table_wipe = wipe
 -- either ungrouped (rendered against the buff-bar viewer's anchor container) or
 -- inside a group (rendered against that group's own container).
 
-local MIN_BUILD = 120100
+local supportsAuraBars = select(4, GetBuildInfo()) >= 120100
 
 -- Frame-level plan, all relative to a bar's StatusBar.
 --
@@ -43,6 +43,8 @@ local LEVEL_TICKS  = MAX_THRESHOLD_LEVELS + 2
 local LEVEL_TEXT   = MAX_THRESHOLD_LEVELS + 4
 
 local M = CDM.BUFFBAR
+local Charge = CDM.ChargeBars
+local GetSpellTexture, GetSpellName = C_Spell.GetSpellTexture, C_Spell.GetSpellName
 local IsUsableSID = M.IsUsableSID
 
 -- In restricted content (combat, M+, PvP) aura data is a Secret Value. It may
@@ -166,6 +168,7 @@ local assignedFor   = nil
 local allEntries = {}
 local entriesDirty = true
 local entriesSpec = nil
+local hasChargeBars = false
 
 function CDM.InvalidateBuffBarTimerFrames()
     wipe(stickyFrame)
@@ -185,6 +188,15 @@ local function GetEntries()
     entriesDirty = false
     entriesSpec = specID
     M.CollectAllBars(allEntries, specID)
+    hasChargeBars = false
+    for i = #allEntries, 1, -1 do
+        if allEntries[i].bar.barType == M.TYPE_CHARGE then
+            hasChargeBars = true
+        elseif not supportsAuraBars then
+            -- Only the viewer-backed bars require 12.1.
+            table.remove(allEntries, i)
+        end
+    end
     return allEntries
 end
 CDM.GetBuffBarEntries = GetEntries
@@ -203,7 +215,8 @@ local function BuildCfgList()
     local entries = GetEntries()
     table_wipe(scratchCfgList)
     for i = 1, #entries do
-        scratchCfgList[i] = entries[i].bar
+        local cfg = entries[i].bar
+        if cfg.barType ~= M.TYPE_CHARGE then scratchCfgList[#scratchCfgList + 1] = cfg end
     end
     return scratchCfgList
 end
@@ -217,7 +230,7 @@ local function AssignFramesToConfigs(bars)
     assignDirty = false
     assignedFor = bars
     wipe(assignment)
-    if not bars then return assignment end
+    if not bars or #bars == 0 then return assignment end
 
     local viewer = GetBuffBarViewer()
     local pool = viewer and viewer.itemFramePool
@@ -579,6 +592,7 @@ local BuildStackLayers, BuildTicks, ReleaseStackLayers, ReleaseTicks
 local AnchorStackOverlays
 
 local function StyleSpark(bar, cfg, height)
+    if cfg.barType == M.TYPE_CHARGE then bar._spark:Hide(); return end
     local fd = CDM.is122 and CDM.GetFrameData(bar)
     local slotOwnsSpark = fd and fd.fillBound
     bar._spark:SetShown(cfg.showSpark == true and not slotOwnsSpark)
@@ -592,24 +606,21 @@ end
 -- run of bars already extends inside this host, and `grow` comes from the
 -- owning group (or the bar itself when ungrouped).
 local function StyleBar(bar, cfg, offsetAccum, grow, host)
-    local h = cfg.height or 20
+    local h = Snap(cfg.height or 20)
     local width = EffectiveWidth(cfg)
     local sb = bar._bar
 
     bar:SetParent(host)
     bar:SetSize(width, h)
-    bar:ClearAllPoints()
-    if grow == "UP" then
-        bar:SetPoint("BOTTOMLEFT", host, "BOTTOMLEFT", 0, offsetAccum)
-    else
-        bar:SetPoint("TOPLEFT", host, "TOPLEFT", 0, -offsetAccum)
-    end
+    bar._layoutPoint = grow == "UP" and "BOTTOMLEFT" or "TOPLEFT"
+    bar._layoutOffset = grow == "UP" and offsetAccum or -offsetAccum
+    bar._layoutHeight = h
 
     -- Anchor the icon FRAME (the texture fills it); the frame is what a border
     -- can be laid over.
     local iconSize = h
     local iconPos = cfg.iconPosition or "LEFT"
-    local iconGap = cfg.iconGap or 1
+    local iconGap = Snap(cfg.iconGap or 1)
     local icf = bar._iconFrame
     if iconPos == "HIDDEN" then
         icf:Hide()
@@ -636,7 +647,17 @@ local function StyleBar(bar, cfg, offsetAccum, grow, host)
     local texture = ResolveTexture(cfg.texture)
     sb:SetStatusBarTexture(texture)
     bar._timerEnd, bar._totemTimer = nil, nil
-    if CDM.is122 and cfg.barType ~= M.TYPE_STACK then
+    bar._chargeRevision, bar._chargeDuration = nil, nil
+    if sb.chargeHost and cfg.barType ~= M.TYPE_CHARGE then sb.chargeHost:Hide() end
+    bar._bg:SetShown(cfg.barType ~= M.TYPE_CHARGE)
+    if cfg.barType == M.TYPE_CHARGE then
+        sb:SetMinMaxValues(0, 1)
+        sb:SetValue(0)
+        bar._chargeTexture = texture
+        bar._chargeWidth = math_max(1, width - (iconPos == "HIDDEN" and 0 or h + iconGap))
+        bar._chargeLayoutDirty = true
+        bar._timerText:SetAlpha(1)
+    elseif CDM.is122 and cfg.barType == M.TYPE_TIMER then
         Pixel.DisableTextureSnap(sb:GetStatusBarTexture())
     end
     local bc = cfg.barColor
@@ -671,14 +692,15 @@ local function StyleBar(bar, cfg, offsetAccum, grow, host)
     local dc = cfg.durationColor
     timerText:SetTextColor(dc.r, dc.g, dc.b, dc.a or 1)
     timerText:SetShadowOffset(0, 0)
-    timerText:SetJustifyH(durPos)
-    timerText:ClearAllPoints()
-    -- CENTER means the centre of the icon+bar unit, so it anchors to the wrap
-    -- (which spans both); edge anchors stay on the fill. Matches ApplyBarStyle.
-    if durPos == "CENTER" then
-        timerText:SetPoint("CENTER", bar, "CENTER", cfg.durationOffsetX or -2, cfg.durationOffsetY or 0)
-    else
-        timerText:SetPoint(durPos, sb, durPos, cfg.durationOffsetX or -2, cfg.durationOffsetY or 0)
+    timerText:SetJustifyH(cfg.barType == M.TYPE_CHARGE and "CENTER" or durPos)
+    if cfg.barType ~= M.TYPE_CHARGE then
+        timerText:ClearAllPoints()
+        -- Centre includes the icon, while edge anchors stay on the fill.
+        if durPos == "CENTER" then
+            timerText:SetPoint("CENTER", bar, "CENTER", cfg.durationOffsetX or -2, cfg.durationOffsetY or 0)
+        else
+            timerText:SetPoint(durPos, sb, durPos, cfg.durationOffsetX or -2, cfg.durationOffsetY or 0)
+        end
     end
 
     local stackPos = cfg.applicationsPosition or "CENTER"
@@ -705,7 +727,7 @@ local function StyleBar(bar, cfg, offsetAccum, grow, host)
         sb:SetMinMaxValues(0, cfg.maxStacks)
         sb:SetValue(0)
         BuildStackLayers(bar, cfg)
-        BuildTicks(bar, cfg, width, h)
+        BuildTicks(bar, cfg, width - (iconPos == "HIDDEN" and 0 or iconSize + iconGap))
         bar._tickHost:Show()
     else
         ReleaseStackLayers(bar)
@@ -716,9 +738,10 @@ local function StyleBar(bar, cfg, offsetAccum, grow, host)
     -- Borders last: they overlay the finished geometry. The bar's own border
     -- sits above the whole threshold-overlay band so a high threshold cannot
     -- paint over it; the icon border has no overlays to clear.
-    bar._barBorderHost:SetShown(cfg.hideBorder ~= true)
+    local outerBorder = not cfg.hideBorder and not (cfg.barType == M.TYPE_CHARGE and cfg.chargeSpacing > 0)
+    bar._barBorderHost:SetShown(outerBorder)
     bar._iconBorderHost:SetShown(cfg.hideBorder ~= true and iconPos ~= "HIDDEN")
-    if cfg.hideBorder ~= true then
+    if outerBorder then
         EnsureBorder(bar, "_barBorderHost", "_barBorderVer", sb, LEVEL_BORDER)
     end
     if cfg.hideBorder ~= true and iconPos ~= "HIDDEN" then
@@ -844,7 +867,21 @@ BuildStackLayers = function(bar, cfg)
     AnchorStackOverlays(bar)
 end
 
-BuildTicks = function(bar, cfg, barWidth, barHeight)
+-- Snap the left edge after centring so odd-width dividers also land on pixels.
+function M.PlaceStackTick(tick, host, fillWidth, value, maxStacks, tickWidth)
+    local pixel = Pixel.GetSize(host)
+    local pixels = math_max(1, math_floor(fillWidth / pixel + 0.5))
+    local thickness = math_min(pixels, math_max(1, math_floor(tickWidth + 0.5)))
+    local left = math_floor(value * pixels / maxStacks - thickness / 2 + 0.5)
+    local offset = math_max(0, math_min(left, pixels - thickness)) * pixel
+    tick:ClearAllPoints()
+    tick:SetWidth(thickness * pixel)
+    tick:SetPoint("TOPLEFT", host, "TOPLEFT", offset, 0)
+    tick:SetPoint("BOTTOMLEFT", host, "BOTTOMLEFT", offset, 0)
+    Pixel.DisableTextureSnap(tick)
+end
+
+BuildTicks = function(bar, cfg, fillWidth)
     ReleaseTicks(bar)
     bar._ticks = bar._ticks or {}
 
@@ -855,12 +892,6 @@ BuildTicks = function(bar, cfg, barWidth, barHeight)
     local values = M.ParseTickValues(cfg.tickValues, maxStacks)
     if #values == 0 then return end
 
-    -- Width of the fill area, not the wrap: the icon and gap sit outside it.
-    local fillWidth = barWidth
-    local iconPos = cfg.iconPosition or "LEFT"
-    if iconPos ~= "HIDDEN" then
-        fillWidth = fillWidth - barHeight - (cfg.iconGap or 1)
-    end
     if fillWidth <= 0 then return end
 
     local host = bar._tickHost
@@ -870,10 +901,7 @@ BuildTicks = function(bar, cfg, barWidth, barHeight)
         local n = values[i]
         local tex = host:CreateTexture(nil, "OVERLAY")
         tex:SetColorTexture(tc.r or 0, tc.g or 0, tc.b or 0, tc.a or 1)
-        tex:SetSize(tickWidth, barHeight)
-        tex:SetPoint("CENTER", host, "LEFT", (n / maxStacks) * fillWidth, 0)
-        tex:SetSnapToPixelGrid(false)
-        tex:SetTexelSnappingBias(0)
+        M.PlaceStackTick(tex, host, fillWidth, n, maxStacks, tickWidth)
         bar._ticks[i] = tex
     end
 end
@@ -1451,9 +1479,42 @@ local function Wake()
 end
 CDM.BuffBarTimers_Wake = Wake
 
+-- A charge event can affect multiple spells. Coalesce bursts until the next
+-- tick, and let native status bars animate between events.
+local chargeRevision = 0
+local function ChargesChanged()
+    chargeRevision = chargeRevision + 1
+    if hasChargeBars then Wake() end
+end
+CDM:RegisterEvent("SPELL_UPDATE_CHARGES", ChargesChanged)
+CDM:RegisterTalentDataHandler(ChargesChanged)
+CDM:RegisterEvent("PLAYER_ENTERING_WORLD", ChargesChanged)
+CDM:RegisterEvent("PLAYER_REGEN_ENABLED", ChargesChanged)
+CDM:RegisterEvent("PLAYER_REGEN_DISABLED", function()
+    chargeRevision = chargeRevision + 1
+    Wake()
+end)
+
 local tickCtx = {}
 
 local function RenderEntry(bar, cfg, blzChild)
+    if cfg.barType == M.TYPE_CHARGE then
+        if bar._chargeRevision ~= chargeRevision then
+            local duration, sid = Charge.Update(bar, cfg, bar._chargeTexture, bar._chargeWidth, bar._layoutHeight)
+            bar._chargeRevision, bar._chargeDuration = chargeRevision, duration
+            if sid then
+                bar._icon:SetTexture(GetSpellTexture(sid))
+                if cfg.showName then
+                    bar._nameText:SetText(TruncateName(GetSpellName(sid), cfg.nameMaxChars))
+                end
+            end
+        end
+        if bar._chargeDuration and cfg.showDuration then
+            Charge.UpdateText(bar._timerText, cfg, bar._chargeDuration)
+            return true, true
+        end
+        return false, true
+    end
     if blzChild and not CDM.CanAccessViewerObject(blzChild) then blzChild = nil end
 
     -- IsActive(), not IsShown(): items stay shown while inactive unless
@@ -1497,6 +1558,17 @@ local function RenderEntry(bar, cfg, blzChild)
     return render(bar, cfg, tickCtx)
 end
 
+-- A bad aura or widget must not stall every subsequent bar.
+local function TryRenderEntry(bar, cfg, source)
+    local ok, active, owned = pcall(RenderEntry, bar, cfg, source)
+    if ok then return active, owned end
+    if not bar._renderError then
+        bar._renderError = true
+        geterrorhandler()(active)
+    end
+    return false, true
+end
+
 local function Tick()
     local entries = GetEntries()
     if #entries == 0 then return false end
@@ -1509,15 +1581,7 @@ local function Tick()
         local cfg = entries[i].bar
         local bar = barFrames[i]
         if bar then
-            -- A bad aura or widget must not stall every subsequent bar.
-            local ok, active, owned = pcall(RenderEntry, bar, cfg, map[cfg])
-            if not ok then
-                if not bar._renderError then
-                    bar._renderError = true
-                    geterrorhandler()(active)
-                end
-                active, owned = false, true
-            end
+            local active, owned = TryRenderEntry(bar, cfg, map[cfg])
             if active then
                 live = true
             elseif not owned and bar:IsShown() then
@@ -1664,9 +1728,28 @@ local function Rebuild()
         end
     end
 
+    -- A centred host can move half a pixel when its final width or height
+    -- changes parity. Snap each bar against the finished host rectangle.
+    for i = 1, #entries do
+        local bar = barFrames[i]
+        bar:ClearAllPoints()
+        Pixel.SetGridPoint(bar, bar._layoutPoint, bar:GetParent(), bar._layoutPoint, 0, bar._layoutOffset)
+    end
+
     CDM.InvalidateBuffBarTimerFrames()
     if CDM.BuffBarDecimals_Sync then CDM.BuffBarDecimals_Sync() end
     if CDM.QueueAuraPositions then CDM.QueueAuraPositions() end
+
+    -- Slider changes can rebuild faster than the ticker runs. Apply charge
+    -- geometry and values together so no intermediate frame is displayed.
+    if hasChargeBars then
+        for i = 1, #entries do
+            local cfg = entries[i].bar
+            if cfg.barType == M.TYPE_CHARGE then
+                TryRenderEntry(barFrames[i], cfg, nil)
+            end
+        end
+    end
 
     -- Deferred re-anchor for stack overlays and ticks. Widget geometry is not
     -- resolved until after layout: GetStatusBarTexture() and GetWidth() both
@@ -1683,10 +1766,10 @@ local function Rebuild()
             local cfg = live[i].bar
             local bar = barFrames[i]
             if bar then
-                StyleSpark(bar, cfg, cfg.height or 20)
+                StyleSpark(bar, cfg, bar._layoutHeight)
                 if cfg.barType == M.TYPE_STACK then
                     AnchorStackOverlays(bar)
-                    BuildTicks(bar, cfg, bar:GetWidth(), cfg.height or 20)
+                    BuildTicks(bar, cfg, bar._bar:GetWidth())
                 end
             end
         end
@@ -1733,13 +1816,15 @@ end
 -- Reconcile / hooks
 
 function CDM.ReconcileBuffBarTimers()
-    if select(4, GetBuildInfo()) < MIN_BUILD then return end
+    if not supportsAuraBars and not ticker then
+        InvalidateEntries()
+        if #GetEntries() == 0 then return end
+    end
     EnsureTicker()
     Rebuild()
 end
 
 function CDM.OnBuffBarTimersProfileApplied()
-    if select(4, GetBuildInfo()) < MIN_BUILD then return end
     CDM.ReconcileBuffBarTimers()
 end
 
@@ -1756,10 +1841,6 @@ end)
 
 CDM:RegisterEvent("UNIT_SPELLCAST_SUCCEEDED", function(_, unit)
     if unit ~= "player" then return end
-    Wake()
-end)
-
-CDM:RegisterEvent("PLAYER_REGEN_DISABLED", function()
     Wake()
 end)
 

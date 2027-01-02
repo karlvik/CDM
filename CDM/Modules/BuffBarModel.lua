@@ -26,7 +26,7 @@ local math_floor = math.floor
 -- bars take them from their group; the ungrouped stack takes them from the
 -- shared buffBarGrowDirection / buffBarSpacing globals.
 --
---   { barType = "timer" | "stack",
+--   { barType = "timer" | "stack" | "charge",
 --     spellID = 12345, baseSpellID = 12340, name = "Foo",
 --     width = 0, height = 20, texture = "Solid",
 --     barColor = {...}, bgColor = {...},
@@ -36,6 +36,8 @@ local math_floor = math.floor
 --     showDuration = true, durationFontSize = 15, durationColor = {...},
 --     durationPosition = "RIGHT", durationOffsetX = -2, durationOffsetY = 0,
 --     timerDecimals = true, decimalThreshold = 5, showSpark = false,
+--     -- charge-only:
+--     chargeSpacing = 0, rechargingColor = {...},
 --     -- stack-only:
 --     maxStacks = 20, alwaysShow = true,
 --     colorThresholds = { { stacks = 10, color = {r,g,b,a} }, ... },
@@ -50,6 +52,7 @@ local M = CDM.BUFFBAR
 
 M.TYPE_TIMER = "timer"
 M.TYPE_STACK = "stack"
+M.TYPE_CHARGE = "charge"
 
 local EMPTY = {}
 M.EMPTY = EMPTY
@@ -125,7 +128,7 @@ M.BAR_COLOR_KEYS = BAR_COLOR_KEYS
 -- than a nil that would crash the renderer.
 function M.NormalizeBar(bar)
     if type(bar) ~= "table" then return nil end
-    if bar.barType ~= M.TYPE_STACK then bar.barType = M.TYPE_TIMER end
+    if bar.barType ~= M.TYPE_STACK and bar.barType ~= M.TYPE_CHARGE then bar.barType = M.TYPE_TIMER end
 
     for i = 1, #BAR_VISUAL_KEYS do
         local spec = BAR_VISUAL_KEYS[i]
@@ -143,7 +146,14 @@ function M.NormalizeBar(bar)
     if bar.hideBorder == nil then bar.hideBorder = false end
     if bar.showSpark == nil then bar.showSpark = false end
 
-    if bar.barType == M.TYPE_STACK then
+    if bar.barType == M.TYPE_CHARGE then
+        if type(bar.chargeSpacing) ~= "number" then bar.chargeSpacing = 0 end
+        if type(bar.tickWidth) ~= "number" then bar.tickWidth = 1 end
+        if type(bar.tickColor) ~= "table" then bar.tickColor = CopyColor(nil, 0, 0, 0, 1) end
+        if type(bar.rechargingColor) ~= "table" then
+            bar.rechargingColor = CopyColor(nil, 1, 0.72, 0.2, 1)
+        end
+    elseif bar.barType == M.TYPE_STACK then
         -- Never 0: the fill range is (0, maxStacks) and a zero span would make
         -- every SetValue clamp to full.
         if type(bar.maxStacks) ~= "number" or bar.maxStacks < 1 then
@@ -199,7 +209,7 @@ end
 
 function M.CreateBar(spellID, name, barType)
     local bar = {
-        barType = (barType == M.TYPE_STACK) and M.TYPE_STACK or M.TYPE_TIMER,
+        barType = barType,
         spellID = spellID,
         name = name,
     }
@@ -318,18 +328,22 @@ end
 
 -- Is this spell already configured anywhere in the current spec? Drives the
 -- "(added)" marker in the Add Bar picker.
-function M.IsSpellConfigured(spellID, specID)
+function M.IsSpellConfigured(spellID, specID, kind)
+    local function matches(bar)
+        return type(bar) == "table" and bar.spellID == spellID
+            and (not kind or (bar.barType == M.TYPE_CHARGE) == (kind == M.TYPE_CHARGE))
+    end
     if not IsUsableSID(spellID) then return false end
     local ungrouped = M.GetUngrouped(specID)
     for i = 1, #ungrouped do
-        if type(ungrouped[i]) == "table" and ungrouped[i].spellID == spellID then return true end
+        if matches(ungrouped[i]) then return true end
     end
     local groups = M.GetGroups(specID)
     for gi = 1, #groups do
         local bars = type(groups[gi]) == "table" and groups[gi].bars
         if type(bars) == "table" then
             for i = 1, #bars do
-                if type(bars[i]) == "table" and bars[i].spellID == spellID then return true end
+                if matches(bars[i]) then return true end
             end
         end
     end

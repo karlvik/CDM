@@ -48,10 +48,45 @@ StaticPopupDialogs["CDM_CONFIRM_DELETE_BARGROUP"] = {
     preferredIndex = 3,
 }
 
-local BAR_TYPE_OPTIONS = {
+local BUFF_TYPE_OPTIONS = {
     { value = M.TYPE_TIMER, label = L["Timer Bar"] },
     { value = M.TYPE_STACK, label = L["Stack Bar"] },
 }
+
+local CHARGE_OPTION = { value = M.TYPE_CHARGE, label = L["Charge Bar"] }
+local BAR_TYPE_OPTIONS = { BUFF_TYPE_OPTIONS[1], BUFF_TYPE_OPTIONS[2], CHARGE_OPTION }
+
+local function ChargeEntry(id)
+    local sid = CDM.ChargeBars.Resolve(id)
+    if not sid then return end
+    local name = GetSpellName(sid)
+    if name then return { spellID = sid, name = name, icon = GetSpellTexture(sid) } end
+end
+
+local function ChargeSpells()
+    local entries, seen = {}, {}
+    local bank = Enum.SpellBookSpellBank.Player
+    for line = 1, C_SpellBook.GetNumSpellBookSkillLines() do
+        local skill = C_SpellBook.GetSpellBookSkillLineInfo(line)
+        if skill and not skill.offSpecID then
+            for i = 1, skill.numSpellBookItems do
+                local item = C_SpellBook.GetSpellBookItemInfo(skill.itemIndexOffset + i, bank)
+                if item and item.spellID and not item.isPassive and not item.isOffSpec then
+                    local entry = ChargeEntry(item.spellID)
+                    if entry and not seen[entry.spellID] then
+                        seen[entry.spellID] = true
+                        entries[#entries + 1] = entry
+                    end
+                end
+            end
+        end
+    end
+    table.sort(entries, function(a, b)
+        if a.name == b.name then return a.spellID < b.spellID end
+        return a.name < b.name
+    end)
+    return entries
+end
 
 local ICON_POS_OPTIONS = {
     { value = "LEFT", label = L["Left"] },
@@ -410,7 +445,7 @@ local function CreateBarsTab(page)
         if #(gd.bars or {}) == 0 then
             local empty = Label(rc, L["No bars in this group yet."], "CDM_Font18")
             empty:SetPoint("TOPLEFT", 0, -6)
-            local hint = Label(rc, L["Create a timer or stack bar from Blizzard's tracked bars."], "CDM_Font12")
+            local hint = Label(rc, L["Create a timer or stack bar from tracked buffs, or a charge bar from a learned spell."], "CDM_Font12")
             hint:SetPoint("TOPLEFT", 0, -32)
             UI.SetTextMuted(hint)
             local divider = rc:CreateTexture(nil, "ARTWORK")
@@ -513,7 +548,12 @@ local function CreateBarsTab(page)
         bar.hideBorder = copiedStyle.hideBorder
         bar.showSpark = copiedStyle.showSpark
         bar.timerDecimals = copiedStyle.timerDecimals
-        if bar.barType == M.TYPE_STACK and copiedStyle.barType == M.TYPE_STACK then
+        if bar.barType == M.TYPE_CHARGE and copiedStyle.barType == M.TYPE_CHARGE then
+            bar.chargeSpacing = copiedStyle.chargeSpacing
+            bar.rechargingColor = M.CopyColor(copiedStyle.rechargingColor)
+            bar.tickWidth = copiedStyle.tickWidth
+            bar.tickColor = M.CopyColor(copiedStyle.tickColor)
+        elseif bar.barType == M.TYPE_STACK and copiedStyle.barType == M.TYPE_STACK then
             bar.tickValues = copiedStyle.tickValues
             bar.tickWidth = copiedStyle.tickWidth
             bar.tickColor = M.CopyColor(copiedStyle.tickColor)
@@ -545,6 +585,7 @@ local function CreateBarsTab(page)
         end
 
         local isStack = bar.barType == M.TYPE_STACK
+        local isCharge = bar.barType == M.TYPE_CHARGE
 
         local tabHost = CreateFrame("Frame", nil, rc)
         tabHost:SetPoint("TOPLEFT", 0, 0)
@@ -555,7 +596,9 @@ local function CreateBarsTab(page)
             { id = "appearance", label = L["Appearance"] },
             { id = "text", label = L["Text"] },
         }
-        if isStack then
+        if isCharge then
+            tabDefs[#tabDefs + 1] = { id = "custom", label = L["Charge Settings"] }
+        elseif isStack then
             tabDefs[#tabDefs + 1] = { id = "custom", label = L["Stack Settings"] }
         elseif barSettingsTab == "custom" then
             barSettingsTab = "appearance"
@@ -651,18 +694,22 @@ local function CreateBarsTab(page)
             end)
             copy:SetPoint("RIGHT", paste, "LEFT", -6, 0)
             C.Gap(col, 6)
-            local barType = C.DropdownRow(col, L["Bar Type"])
-            barType:SetDefaultText(UI.GetOptionLabel(BAR_TYPE_OPTIONS, bar.barType, L["Timer Bar"]))
-            UI.SetupValueDropdown(barType, BAR_TYPE_OPTIONS,
-                function() return bar.barType end,
-                function(value)
-                    if value == bar.barType then return end
-                    bar.barType = value
-                    M.NormalizeBar(bar)
-                    Save()
-                    RefreshAll()
-                    ShowBarSettings(bar, groupIndex)
-                end)
+            if isCharge then
+                C.Label(col, L["Charge Bar"], true)
+            else
+                local barType = C.DropdownRow(col, L["Bar Type"])
+                barType:SetDefaultText(UI.GetOptionLabel(BUFF_TYPE_OPTIONS, bar.barType, L["Timer Bar"]))
+                UI.SetupValueDropdown(barType, BUFF_TYPE_OPTIONS,
+                    function() return bar.barType end,
+                    function(value)
+                        if value == bar.barType then return end
+                        bar.barType = value
+                        M.NormalizeBar(bar)
+                        Save()
+                        RefreshAll()
+                        ShowBarSettings(bar, groupIndex)
+                    end)
+            end
             local dd = C.DropdownRow(col, L["Bar Texture"])
             dd:SetDefaultText(bar.texture or "Solid")
             UI.SetupMediaDropdown(dd, "statusbar",
@@ -670,14 +717,19 @@ local function CreateBarsTab(page)
                 function(name) bar.texture = name; Save() end,
                 function(name) dd:SetDefaultText(name or "Solid") end)
             C.Gap(col, 8)
-            C.ColorRow(col, L["Bar Color"], bar.barColor,
+            C.ColorRow(col, isCharge and L["Ready Color"] or L["Bar Color"], bar.barColor,
                 function(r, g, b, a) WriteColor("barColor", r, g, b, a) end)
+            if isCharge then
+                C.ColorRow(col, L["Recharging Color"], bar.rechargingColor,
+                    function(r, g, b, a) WriteColor("rechargingColor", r, g, b, a) end)
+            end
             C.ColorRow(col, L["Background Color"], bar.bgColor,
                 function(r, g, b, a) WriteColor("bgColor", r, g, b, a) end)
             C.Gap(col, 6)
             local border = C.Check(col, L["Hide Border"], bar.hideBorder == true,
                 function(checked) Write("hideBorder", checked) end)
             border:SetWidth(184)
+            if isCharge then return end
             local spark = UI.CreateModernCheckbox(tabPages.appearance, L["Show Spark"], bar.showSpark == true,
                 function(checked) Write("showSpark", checked) end)
             spark:SetWidth(184)
@@ -686,9 +738,9 @@ local function CreateBarsTab(page)
 
         BuildPage("text", function(C)
             local col = C.cursor
-            C.Header(col, L["Stack Count"])
+            C.Header(col, isCharge and L["Charge Count"] or L["Stack Count"])
             local shownStack = bar.showApplications ~= false
-            C.Check(col, L["Show Stack Count"], shownStack, function(checked)
+            C.Check(col, isCharge and L["Show Charge Count"] or L["Show Stack Count"], shownStack, function(checked)
                 bar.showApplications = checked
                 Save()
                 ShowBarSettings(bar, groupIndex, scrollFrame:GetVerticalScroll())
@@ -710,8 +762,8 @@ local function CreateBarsTab(page)
             end
 
             if not isStack then
-                C.Header(col, L["Duration"])
-                C.Check(col, L["Show Duration Text"], bar.showDuration ~= false, function(checked)
+                C.Header(col, isCharge and L["Recharge Timer"] or L["Duration"])
+                C.Check(col, isCharge and L["Show Recharge Timer"] or L["Show Duration Text"], bar.showDuration ~= false, function(checked)
                     bar.showDuration = checked
                     Save()
                     ShowBarSettings(bar, groupIndex, scrollFrame:GetVerticalScroll())
@@ -721,13 +773,15 @@ local function CreateBarsTab(page)
                         function(v) Write("durationFontSize", UI.RoundToInt(v)) end)
                     C.ColorRow(col, L["Color"], bar.durationColor,
                         function(r, g, b, a) WriteColor("durationColor", r, g, b, a) end)
-                    C.PositionDropdown(col, L["Position"],
-                        function() return bar.durationPosition or "RIGHT" end,
-                        function(val) bar.durationPosition = val; Save() end,
-                        bar.durationPosition or "RIGHT")
-                    C.Gap(col, 12)
-                    C.Slider(col, L["X Offset"], -50, 50, bar.durationOffsetX or -2,
-                        function(v) Write("durationOffsetX", UI.RoundToInt(v)) end)
+                    if not isCharge then
+                        C.PositionDropdown(col, L["Position"],
+                            function() return bar.durationPosition or "RIGHT" end,
+                            function(val) bar.durationPosition = val; Save() end,
+                            bar.durationPosition or "RIGHT")
+                        C.Gap(col, 12)
+                        C.Slider(col, L["X Offset"], -50, 50, bar.durationOffsetX or -2,
+                            function(v) Write("durationOffsetX", UI.RoundToInt(v)) end)
+                    end
                     C.Slider(col, L["Y Offset"], -20, 20, bar.durationOffsetY or 0,
                         function(v) Write("durationOffsetY", UI.RoundToInt(v)) end)
                     C.Gap(col, 8)
@@ -747,7 +801,29 @@ local function CreateBarsTab(page)
 
         -- ---- Custom: behaviour unique to this bar type ----
         BuildPage("custom", function(C)
-            if isStack then
+            if isCharge then
+                local col = C.cursor
+                C.Header(col, L["Charges"])
+                local thickness
+                local function UpdateDividerState()
+                    local enabled = bar.chargeSpacing == 0
+                    thickness:SetAlpha(enabled and 1 or 0.45)
+                    thickness.Slider:SetEnabled(enabled)
+                    if not enabled then thickness.Input:ClearFocus() end
+                    thickness.Input:SetEnabled(enabled)
+                end
+                C.Slider(col, L["Segment Spacing"], 0, 20, bar.chargeSpacing, function(v)
+                    Write("chargeSpacing", UI.RoundToInt(v))
+                    UpdateDividerState()
+                end)
+                C.Label(col, L["Dividers are shown when segment spacing is zero."], true, true)
+                C.Gap(col, 14)
+                thickness = C.Slider(col, L["Divider Thickness"], 0, 6, bar.tickWidth,
+                    function(v) Write("tickWidth", UI.RoundToInt(v)) end)
+                UpdateDividerState()
+                C.ColorRow(col, L["Divider Color"], bar.tickColor,
+                    function(r, g, b, a) WriteColor("tickColor", r, g, b, a) end)
+            elseif isStack then
                 C.Section(function(col)
                     C.Header(col, L["Stack Fill"])
                     C.Slider(col, L["Max Stacks"], 1, 100, bar.maxStacks or 1,
@@ -940,7 +1016,36 @@ local function CreateBarsTab(page)
         cancel:SetPoint("RIGHT", buttonRow, "RIGHT")
         pickerTitle:SetPoint("RIGHT", cancel, "LEFT", -12, 0)
 
-        local CreateBars
+        local CreateBars, PopulateList
+        local manual = CreateFrame("Frame", nil, window)
+        manual:SetPoint("TOPLEFT", 0, -122)
+        manual:SetPoint("TOPRIGHT", 0, -122)
+        manual:SetHeight(26)
+        local idLabel = Label(manual, L["Spell ID"])
+        idLabel:SetPoint("LEFT")
+        local input = UI.CreateEditBox(manual)
+        input:SetSize(112, 24)
+        input:SetPoint("LEFT", idLabel, "RIGHT", 12, 0)
+        input:SetAutoFocus(false)
+        input:SetNumeric(true)
+        input:SetMaxLetters(9)
+        local function AddByID()
+            local entry = ChargeEntry(tonumber(input:GetText()))
+            if not entry then
+                notice:SetText(L["Enter a learned spell with charges."])
+                return
+            end
+            CreateBars({ [entry.spellID] = true }, entry)
+        end
+        input:SetScript("OnEnterPressed", AddByID)
+        input:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+        Action(manual, L["Add"], 76, AddByID):SetPoint("LEFT", input, "RIGHT", 8, 0)
+
+        local function Candidates()
+            if barType == M.TYPE_CHARGE then return ChargeSpells() end
+            return CDM.GetBuffBarTrackedSpells()
+        end
+
         local total = 0
         local function UpdateSelection()
             total = 0
@@ -957,8 +1062,14 @@ local function CreateBarsTab(page)
         types:SetWidth(172)
         Label(window, L["Bar Type"]):SetPoint("TOPLEFT", window, "TOPRIGHT", -172, -14)
         UI.SetupValueDropdown(types, BAR_TYPE_OPTIONS, function() return barType end, function(value, label)
+            local changedSource = (barType == M.TYPE_CHARGE) ~= (value == M.TYPE_CHARGE)
             barType = value
             types:OverrideText(label)
+            if changedSource then
+                tracked = Candidates()
+                wipe(chosen)
+                PopulateList()
+            end
         end)
 
         local function AcquireButton(i)
@@ -1005,14 +1116,19 @@ local function CreateBarsTab(page)
             return button
         end
 
-        local function PopulateList()
+        PopulateList = function()
+            local charge = barType == M.TYPE_CHARGE
+            heading:SetText(charge and L["Charge Spells"] or L["Tracked Buffs"])
+            manual:SetShown(charge)
+            input:SetText("")
+            scroll:SetPoint("TOPLEFT", 0, charge and -158 or -126)
             for i, entry in ipairs(tracked) do
                 local button = AcquireButton(i)
                 button.entry = entry
                 button.name:SetText(entry.name)
                 button.icon:SetTexture(entry.icon or 134400)
                 CDM_C.ApplyIconTexCoord(button.icon, CDM_C.GetEffectiveZoomAmount())
-                local added = M.IsSpellConfigured(entry.spellID, spec)
+                local added = M.IsSpellConfigured(entry.spellID, spec, barType)
                 button.added:SetShown(added)
                 button.name:SetPoint("RIGHT", added and -132 or -34, 0)
                 button:Show()
@@ -1021,7 +1137,7 @@ local function CreateBarsTab(page)
             list:SetHeight(math.max(1, #tracked * ROW_H))
             scroll:SetVerticalScroll(0)
             message:SetShown(#tracked == 0)
-            message:SetText(L["Enable buffs in the Bars section of Blizzard's Cooldown Manager to see them here."])
+            message:SetText(charge and L["No learned charge spells found."] or L["Enable buffs in the Bars section of Blizzard's Cooldown Manager to see them here."])
             UpdateSelection()
         end
 
@@ -1033,7 +1149,7 @@ local function CreateBarsTab(page)
             target, sourceDB = nil, nil
         end)
 
-        CreateBars = function(selection)
+        CreateBars = function(selection, manualEntry)
             local index
             for i, group in ipairs(GetGroups()) do
                 if group == target then index = i; break end
@@ -1041,8 +1157,7 @@ local function CreateBarsTab(page)
             if not index or not page:IsShown() or CDM.db ~= sourceDB or currentSpecID ~= spec
                 or M.GetSpecID() ~= spec then window:Hide(); return end
 
-            -- Only Blizzard's Bars viewer supplies candidates, including at commit time.
-            local current = CDM.GetBuffBarTrackedSpells()
+            local current = manualEntry and { manualEntry } or Candidates()
             local pending, available = {}, {}
             for _, entry in ipairs(current) do
                 available[entry.spellID] = true
@@ -1055,7 +1170,7 @@ local function CreateBarsTab(page)
                     tracked = current
                     wipe(chosen)
                     PopulateList()
-                    notice:SetText(L["Tracked buffs changed. Select buffs again."])
+                    notice:SetText(barType == M.TYPE_CHARGE and L["Select charge spells again."] or L["Tracked buffs changed. Select buffs again."])
                     return
                 end
             end
@@ -1129,7 +1244,7 @@ local function CreateBarsTab(page)
             return
         end
         local function Matches(bar)
-            return bar and (not kind or (bar.barType == M.TYPE_STACK) == (kind == "stack"))
+            return bar and (not kind or bar.barType == kind)
         end
         if not Matches(selectedBar) then
             for index, group in ipairs(groups) do
@@ -1350,7 +1465,7 @@ local function CreateBarsTab(page)
             GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
             if self.bar and self.bar.spellID then
                 GameTooltip:SetSpellByID(self.bar.spellID)
-                GameTooltip:AddLine(self.bar.barType == M.TYPE_STACK and L["Stack Bar"] or L["Timer Bar"])
+                GameTooltip:AddLine(UI.GetOptionLabel(BAR_TYPE_OPTIONS, self.bar.barType, L["Timer Bar"]))
                 GameTooltip:AddLine(L["Drag to reorder or move to another group."], 0.7, 0.7, 0.7)
             else
                 GameTooltip:SetText(self.title:GetText())

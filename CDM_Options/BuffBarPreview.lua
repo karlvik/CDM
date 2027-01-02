@@ -2,6 +2,8 @@ local AddonName = "CDM"
 local CDM = _G[AddonName]
 local ns, L, C = CDM._OptionsNS, CDM.L, CDM.CONST
 local M = CDM.BUFFBAR
+local Charge = CDM.ChargeBars
+local Pixel = CDM.Pixel
 local LSM = LibStub("LibSharedMedia-3.0")
 local GetSpellTexture = C_Spell.GetSpellTexture
 local GetSpellName = C_Spell.GetSpellName
@@ -24,7 +26,6 @@ function ns.CreateBuffBarPreview(parent, compact)
     title:SetShown(not compact)
 
     local wrap = CreateFrame("Frame", nil, preview)
-    wrap:SetPoint("CENTER", preview, "TOP", 0, compact and -34 or -64)
     local icon = wrap:CreateTexture(nil, "ARTWORK")
     local fill = CreateFrame("StatusBar", nil, wrap)
     local background = fill:CreateTexture(nil, "BACKGROUND")
@@ -45,6 +46,15 @@ function ns.CreateBuffBarPreview(parent, compact)
 
     local function UpdateSample()
         if not bar then return end
+        if bar.barType == M.TYPE_CHARGE then
+            wrap:Show()
+            local host = fill.chargeHost
+            local ready = math.floor(host.max * progress / 100)
+            Charge.Fill(host, ready, nil, 0.6)
+            stacks:SetText(tostring(ready))
+            duration:SetText(bar.timerDecimals and bar.decimalThreshold > 4 and "4.0" or "4")
+            return
+        end
         local isStack = bar.barType == M.TYPE_STACK
         local count = isStack and math.floor(progress * bar.maxStacks / 100 + 0.5) or 3
         local remaining = progress * 12 / 100
@@ -69,7 +79,7 @@ function ns.CreateBuffBarPreview(parent, compact)
         text:SetShadowOffset(0, 0)
         text:SetWordWrap(false)
         text:ClearAllPoints()
-        text:SetPoint(point, point == "CENTER" and wrap or fill, point, x, y)
+        if point then text:SetPoint(point, point == "CENTER" and wrap or fill, point, x, y) end
     end
 
     local function StyleBorder(host, target, shown)
@@ -91,7 +101,13 @@ function ns.CreateBuffBarPreview(parent, compact)
         width = math.min(math.max(60, width), math.max(60, self:GetWidth() - 20))
         local height = bar.height or 20
         wrap:SetScale(1)
+        local pixel = Pixel.GetSize(wrap)
+        width = math.floor(width / pixel + 0.5) * pixel
+        height = math.floor(height / pixel + 0.5) * pixel
+        local iconGap = math.floor(bar.iconGap / pixel + 0.5) * pixel
         wrap:SetSize(width, height)
+        wrap:ClearAllPoints()
+        Pixel.SetGridPoint(wrap, "CENTER", preview, "TOP", 0, compact and -34 or -64)
         icon:SetTexture((bar.spellID and GetSpellTexture(bar.spellID)) or 134400)
         C.ApplyIconTexCoord(icon, C.GetEffectiveZoomAmount())
         icon:SetSize(height, height)
@@ -104,20 +120,31 @@ function ns.CreateBuffBarPreview(parent, compact)
         elseif bar.iconPosition == "RIGHT" then
             icon:SetPoint("RIGHT", wrap)
             fill:SetPoint("LEFT", wrap)
-            fillWidth = width - height - bar.iconGap
+            fillWidth = width - height - iconGap
         else
             icon:SetPoint("LEFT", wrap)
-            fill:SetPoint("LEFT", icon, "RIGHT", bar.iconGap, 0)
-            fillWidth = width - height - bar.iconGap
+            fill:SetPoint("LEFT", icon, "RIGHT", iconGap, 0)
+            fillWidth = width - height - iconGap
         end
         fillWidth = math.max(1, fillWidth)
         fill:SetSize(fillWidth, height)
-        StyleBorder(barBorder, fill, bar.hideBorder ~= true)
+        local charge = bar.barType == M.TYPE_CHARGE
+        StyleBorder(barBorder, fill, not bar.hideBorder and not (charge and bar.chargeSpacing > 0))
         StyleBorder(iconBorder, icon, bar.hideBorder ~= true and bar.iconPosition ~= "HIDDEN")
         local texture = LSM:Fetch("statusbar", bar.texture) or C.TEX_WHITE8X8
         fill:SetStatusBarTexture(texture)
-        spark:SetShown(bar.showSpark == true)
-        if bar.showSpark == true then
+        if fill.chargeHost and not charge then fill.chargeHost:Hide() end
+        background:SetShown(not charge)
+        textHost:SetFrameLevel(fill:GetFrameLevel() + (charge and 9 or 1))
+        if charge then
+            fill:SetMinMaxValues(0, 1)
+            fill:SetValue(0)
+            local _, _, max = Charge.Resolve(bar.spellID, bar.baseSpellID)
+            Charge.Layout(fill, bar, max or 2, texture, fillWidth, height)
+            barBorder:SetFrameLevel(fill:GetFrameLevel() + 8)
+        end
+        spark:SetShown(not charge and bar.showSpark == true)
+        if not charge and bar.showSpark == true then
             local border = bar.hideBorder ~= true and barBorder.border
             if border and not border:IsShown() then border = nil end
             CDM.StyleSolidBarSpark(spark, fill, height, border)
@@ -139,8 +166,13 @@ function ns.CreateBuffBarPreview(parent, compact)
         end
         name:SetText(label)
         name:SetShown(bar.showName ~= false)
-        StyleText(duration, bar.durationFontSize, bar.durationColor, bar.durationPosition,
-            bar.durationOffsetX, bar.durationOffsetY)
+        if charge then
+            StyleText(duration, bar.durationFontSize, bar.durationColor)
+            Charge.AnchorTimer(duration, fill.chargeHost, bar.durationOffsetY)
+        else
+            StyleText(duration, bar.durationFontSize, bar.durationColor, bar.durationPosition,
+                bar.durationOffsetX, bar.durationOffsetY)
+        end
         duration:SetShown(bar.barType ~= M.TYPE_STACK and bar.showDuration ~= false)
         StyleText(stacks, bar.applicationsFontSize, bar.applicationsColor, bar.applicationsPosition,
             bar.applicationsOffsetX, bar.applicationsOffsetY)
@@ -155,9 +187,7 @@ function ns.CreateBuffBarPreview(parent, compact)
                     ticks[index] = tick
                     local color = bar.tickColor
                     tick:SetColorTexture(color.r, color.g, color.b, color.a or 1)
-                    tick:SetSize(bar.tickWidth, height)
-                    tick:ClearAllPoints()
-                    tick:SetPoint("CENTER", fill, "LEFT", value / bar.maxStacks * fillWidth, 0)
+                    M.PlaceStackTick(tick, fill, fillWidth, value, bar.maxStacks, bar.tickWidth)
                     tick:Show()
                 end
             end

@@ -517,6 +517,7 @@ function CDM.PrintViewerStatus()
             local mode
             if bar._renderError then mode = L["Render error since last rebuild"]
             elseif not bar:IsVisible() then mode = L["Hidden"]
+            elseif entry.bar.barType == CDM.BUFFBAR.TYPE_CHARGE then mode = L["Charge Bar"]
             elseif fd.engineAura and record and record.failed then mode = L["Aura slot error"]
             elseif fd.fillBound and entry.bar.barType ~= CDM.BUFFBAR.TYPE_STACK
                 and entry.bar.showDuration ~= false and not fd.timerBound then mode = L["Aura fill only"]

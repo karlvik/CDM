@@ -1794,18 +1794,18 @@ local function EnsurePrimaryBarPositioned(activeKeys)
         local offX = CDM:GetBarSetting(effectiveKey, "offsetX") or 0
         local offY = CDM:GetBarSetting(effectiveKey, "offsetY") or -200
         local halfW = Pixel.HalfFloor(bar:GetWidth() or 0)
-        Pixel.SetPoint(bar, "BOTTOMLEFT", UIParent, "CENTER", offX - halfW, offY)
+        Pixel.SetGridPoint(bar, "BOTTOMLEFT", UIParent, "CENTER", offX - halfW, offY)
     else
         local target, aP, tP, oX, oY = ResolveAnchorTarget(effectiveKey)
         if target == ANCHOR_TARGET_PLAYER_FRAME then
             CDM.AnchorToPlayerFrame(bar, tP, oX, oY, "Resources_" .. primaryBarKey, true, aP)
         elseif target and not (target == UIParent and IsExternalAnchorTarget(anchorTo)) then
-            bar:SetPoint(aP, target, tP, oX, oY)
+            Pixel.SetGridPoint(bar, aP, target, tP, oX, oY)
         else
             local offX = CDM:GetBarSetting(effectiveKey, "offsetX") or 0
             local offY = CDM:GetBarSetting(effectiveKey, "offsetY") or -200
             local halfW = Pixel.HalfFloor(bar:GetWidth() or 0)
-            Pixel.SetPoint(bar, "BOTTOMLEFT", UIParent, "CENTER", offX - halfW, offY)
+            Pixel.SetGridPoint(bar, "BOTTOMLEFT", UIParent, "CENTER", offX - halfW, offY)
         end
     end
 end
@@ -1900,7 +1900,7 @@ local function UpdateBarPositions()
             local offX = CDM:GetBarSetting(effectiveKey, "offsetX") or 0
             local offY = CDM:GetBarSetting(effectiveKey, "offsetY") or -200
             local halfW = Pixel.HalfFloor(bar:GetWidth() or 0)
-            Pixel.SetPoint(bar, "BOTTOMLEFT", UIParent, "CENTER", offX - halfW, offY)
+            Pixel.SetGridPoint(bar, "BOTTOMLEFT", UIParent, "CENTER", offX - halfW, offY)
             bar:Show()
         else
             local target, aP, tP, oX, oY = ResolveAnchorTarget(effectiveKey)
@@ -1910,7 +1910,7 @@ local function UpdateBarPositions()
                 if target == ANCHOR_TARGET_PLAYER_FRAME then
                     CDM.AnchorToPlayerFrame(bar, tP, oX, oY, "Resources_" .. barKey, true, aP)
                 else
-                    bar:SetPoint(aP, target, tP, oX, oY)
+                    Pixel.SetGridPoint(bar, aP, target, tP, oX, oY)
                 end
                 bar:Show()
             end

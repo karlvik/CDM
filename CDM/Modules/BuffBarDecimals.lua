@@ -235,10 +235,10 @@ local function CollectDesired()
     local claimed = {}
     local desired = {}
 
-    -- Pass 1: saved identity. Stack bars never bind a duration formatter.
+    -- Pass 1: saved identity. Only aura timers bind a duration formatter.
     for i = 1, #entries do
         local cfg = entries[i].bar
-        if cfg.barType ~= "stack" and cfg.timerDecimals ~= false
+        if cfg.barType == CDM.BUFFBAR.TYPE_TIMER and cfg.timerDecimals ~= false
             and cfg.showDuration ~= false and IsUsableSID(cfg.spellID) then
             local include = {}
             AddVariants(include, cfg.spellID)
