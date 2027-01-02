@@ -27,25 +27,14 @@ local function Byte(value)
 end
 
 local function BuildBreakpoints(ov)
-    local showSingle = ov.stackTextShowSingle == true
-    local threshold = ov.stackTextThresholdEnabled and (tonumber(ov.stackTextThreshold) or 2) or math.huge
-    if threshold ~= threshold then threshold = math.huge end
-    if threshold ~= math.huge then threshold = max(1, floor(threshold)) end
+    -- The native-text overlay owns singles, even when threshold coloring is enabled.
+    local threshold = max(2, floor(tonumber(ov.stackTextThreshold) or 2))
     local color = ov.stackTextThresholdColor or { r = 1, g = 0, b = 0 }
-    local colored = ov.stackTextThresholdEnabled
-        and string.format("|cFF%02X%02X%02X%%d|r", Byte(color.r), Byte(color.g), Byte(color.b))
-        or "%d"
-    -- Without threshold colors, supplement Blizzard's count only where it is blank.
-    local singleOnly = showSingle and not ov.stackTextThresholdEnabled
-    local edges = { 0, 1, 2 }
-    if threshold ~= math.huge and threshold > 2 then edges[#edges + 1] = threshold end
-    local points = {}
-    for _, edge in ipairs(edges) do
-        local format = edge >= threshold and colored or "%d"
-        if edge == 0 or (edge == 1 and not showSingle) or (singleOnly and edge >= 2) then format = "" end
-        points[#points + 1] = { threshold = edge, format = format }
-    end
-    return points, threshold .. ":" .. colored .. ":" .. tostring(showSingle == true), singleOnly
+    local colored = string.format("|cFF%02X%02X%02X%%d|r", Byte(color.r), Byte(color.g), Byte(color.b))
+    local points = { { threshold = 0, format = "" } }
+    if threshold > 2 then points[#points + 1] = { threshold = 2, format = "%d" } end
+    points[#points + 1] = { threshold = threshold, format = colored }
+    return points, threshold .. ":" .. colored
 end
 
 local function Native(record, alpha)
@@ -115,15 +104,107 @@ local function GetStyle(ov, frameData)
     return style, table.concat(style, ":")
 end
 
+local singles = {}
+local UpdateSlot
+
+local function RefreshSingle(frame)
+    local text = singles[frame]
+    if not text then return end
+    local show = false
+    if CDM.CanAccessViewerObject(frame) then
+        local native = frame.Applications and frame.Applications.Applications
+        local active = frame.isActive
+        if Safe(active) and active == nil then
+            local id = frame.auraInstanceID
+            active = Safe(id) and id ~= nil
+        end
+        if Safe(active) and active == true and Safe(native) and native then
+            local value = native:GetText()
+            show = Safe(value) and (value == nil or value == "")
+        end
+    end
+    text:SetShown(show)
+end
+
+local function DisableSingle(frame)
+    if singles[frame] then
+        singles[frame]:Hide()
+        singles[frame] = nil
+    end
+end
+
+local function UpdateSingle(frame, fd, ov)
+    if not (ov and ov.stackTextShowSingle and not ov.hideStacks) then
+        DisableSingle(frame)
+        return
+    end
+    local style, key = GetStyle(ov, fd)
+    if not style then DisableSingle(frame); return end
+    local host = fd.singleStackHost
+    if not host then
+        -- Applications itself can be hidden when Blizzard has no count to show.
+        host = CreateFrame("Frame", nil, frame)
+        host:SetAllPoints()
+        host:EnableMouse(false)
+        fd.singleStackHost = host
+        local text = host:CreateFontString(nil, "OVERLAY", nil, 7)
+        fd.singleStackText = text
+        text:Hide()
+        text:SetIgnoreParentScale(true)
+        text:SetShadowOffset(0, 0)
+        if frame.RefreshActive then hooksecurefunc(frame, "RefreshActive", RefreshSingle) end
+        if frame.OnCooldownIDSet then
+            hooksecurefunc(frame, "OnCooldownIDSet", function()
+                DisableSingle(frame)
+                -- Older viewers already queue Sync when a pooled icon changes spells.
+                if UpdateSlot then After(0, function() UpdateSlot(frame) end) end
+            end)
+        end
+    end
+    host:SetFrameLevel(frame:GetFrameLevel() + 7)
+    local text = fd.singleStackText
+    if ov.stackTextThresholdEnabled and (tonumber(ov.stackTextThreshold) or 2) <= 1 then
+        local c = ov.stackTextThresholdColor or { r = 1, g = 0, b = 0 }
+        style[4], style[5], style[6] = c.r, c.g, c.b
+        key = key .. ":" .. table.concat(style, ":", 4, 6)
+    end
+    if fd.singleStackStyle ~= key then
+        text:SetFont(style[1], style[2], style[3])
+        text:SetText("1")
+        text:SetTextColor(style[4], style[5], style[6], style[7])
+        text:ClearAllPoints()
+        text:SetPoint(style[14], host, style[15], style[16], style[17])
+        fd.singleStackStyle = key
+    end
+    singles[frame] = text
+    RefreshSingle(frame)
+end
+
 if CDM.is122 then
+    local pending
+    CDM:RegisterEvent("UNIT_AURA", function(_, unit)
+        if pending or (unit ~= "player" and unit ~= "target") or not next(singles) then return end
+        pending = true
+        After(0, function()
+            pending = nil
+            for frame in pairs(singles) do RefreshSingle(frame) end
+        end)
+    end)
     -- The 12.2 slot owns its text for life. Never poll its binding or
     -- parent an engine subtree to a movable icon.
-    local function Update(frame)
-        if not CDM.CanAccessViewerObject(frame) or not frame.Applications then return end
+    UpdateSlot = function(frame)
+        if not CDM.CanAccessViewerObject(frame) or not frame.Applications then
+            DisableSingle(frame)
+            return
+        end
         local fd = GetFrameData(frame)
-        if fd.cdmViewerName ~= CDM_C.VIEWERS.BUFF and not fd.cdmCooldownBuffSpellID then return end
+        if fd.cdmViewerName ~= CDM_C.VIEWERS.BUFF and not fd.cdmCooldownBuffSpellID then
+            DisableSingle(frame)
+            return
+        end
         local ov = CDM.ResolveBuffSpellOverrideForFrame(frame, fd)
-        local custom = ov and not ov.hideStacks and (ov.stackTextThresholdEnabled or ov.stackTextShowSingle)
+        UpdateSingle(frame, fd, ov)
+        local custom = ov and not ov.hideStacks and ov.stackTextThresholdEnabled
         local native = frame.Applications.Applications
         local hidden = ov and ov.hideStacks == true
         if not custom and not fd.countHost then
@@ -141,8 +222,7 @@ if CDM.is122 then
         local styleKey
         if custom then
             local style, fontKey = GetStyle(ov, fd)
-            local points, ruleKey, singleOnly = BuildBreakpoints(ov)
-            data.singleOnly = singleOnly
+            local points, ruleKey = BuildBreakpoints(ov)
             if style then
                 data.auraStackTextStyle, data.countBreakpoints = style, points
                 styleKey = fontKey .. "/" .. ruleKey
@@ -154,11 +234,11 @@ if CDM.is122 then
             data.bindingRevision = (data.bindingRevision or 0) + 1
             data.countBound = false
         end
-        native:SetAlpha((hidden or (data.countBound and not data.singleOnly)) and 0 or 1)
+        native:SetAlpha((hidden or data.countBound) and 0 or 1)
         CDM.QueueAuraRender(fd.countHost)
     end
-    hooksecurefunc(CDM, "ApplyStyle", function(_, frame) if frame then Update(frame) end end)
-    hooksecurefunc(CDM, "ApplyUngroupedBuffOverrides", function(_, frame) if frame then Update(frame) end end)
+    hooksecurefunc(CDM, "ApplyStyle", function(_, frame) if frame then UpdateSlot(frame) end end)
+    hooksecurefunc(CDM, "ApplyUngroupedBuffOverrides", function(_, frame) if frame then UpdateSlot(frame) end end)
     return
 end
 
@@ -291,15 +371,17 @@ local function CheckBinding(source)
 end
 
 Sync = function(record)
-    if not CDM.CanAccessViewerObject(record.frame) then return end
+    if not CDM.CanAccessViewerObject(record.frame) then DisableSingle(record.frame); return end
     local frame = record.frame
     local frameData = GetFrameData(frame)
     if frameData.cdmViewerName ~= CDM_C.VIEWERS.BUFF and not frameData.cdmCooldownBuffSpellID then
+        DisableSingle(frame)
         Park(record)
         return
     end
     local id = frame.cooldownID
     if not UsableID(id) then
+        DisableSingle(frame)
         Park(record)
         -- Released pool frames have no ID. OnCooldownIDSet queues them when reused.
         if not Safe(id) then Retry(record) end
@@ -307,6 +389,7 @@ Sync = function(record)
     end
     if record.cooldownID ~= id then Park(record) end
     local ov = CDM.ResolveBuffSpellOverrideForFrame(frame, frameData)
+    UpdateSingle(frame, frameData, ov)
     if ov and ov.hideStacks then
         Park(record)
         record.cooldownID = id
@@ -315,14 +398,14 @@ Sync = function(record)
         return
     end
     record.hideStacks = nil
-    if not (ov and (ov.stackTextThresholdEnabled or ov.stackTextShowSingle)) then
+    if not (ov and ov.stackTextThresholdEnabled) then
         Park(record)
         return
     end
     record.cooldownID = id
     record.style, record.styleKey = GetStyle(ov, frameData)
     if not record.style then Deactivate(record); Retry(record); return end
-    local points, signature, singleOnly = BuildBreakpoints(ov)
+    local points, signature = BuildBreakpoints(ov)
     if not record.formatter then
         if InCombatLockdown() then Deactivate(record); Retry(record); return end
         if not (C_StringUtil and C_StringUtil.CreateNumericRuleFormatter) then Retry(record); return end
@@ -377,7 +460,7 @@ Sync = function(record)
         end
     end
     record.host:SetAlpha(1)
-    Native(record, singleOnly and 1 or 0)
+    Native(record, 0)
     record.active = true
 end
 
@@ -401,6 +484,7 @@ hooksecurefunc(CDM, "ApplyStyle", function(_, frame, viewerName)
     if not frame or frame.isCustomBuff then return end
     local record = GetFrameData(frame).stackTextOverlay
     if viewerName ~= CDM_C.VIEWERS.BUFF and not GetFrameData(frame).cdmCooldownBuffSpellID then
+        DisableSingle(frame)
         if record then Park(record) end
         return
     end

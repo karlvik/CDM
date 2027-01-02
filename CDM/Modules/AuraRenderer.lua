@@ -25,7 +25,7 @@ local function SetBound(record, bound)
     if fd.countText then
         if fd.countBound ~= bound then
             fd.countBound = bound
-            fd.countText:SetAlpha((fd.hideCount or (bound and not fd.singleOnly)) and 0 or 1)
+            fd.countText:SetAlpha((fd.hideCount or bound) and 0 or 1)
         end
         return
     end
